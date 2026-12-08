@@ -1331,13 +1331,102 @@ export const EpubReader: React.FC<Props> = ({
   useEffect(() => () => window.clearTimeout(measureTimerRef.current), []);
 
   // ─── SELECTION ────────────────────────────────────────────────────────────────
+  /**
+   * The pages a selection may cover: the page it began on, and those the selection paging at the edges
+   * has turned to since. A handle dragged just past the first line lands among the earlier pages of the
+   * chapter, stacked out of sight, and the browser then stretches the selection back to the start of the
+   * chapter: everything before the visible text would go to the translation without being seen.
+   */
+  const selectionPagesRef = useRef<{ from: number; to: number } | null>(null);
+  const clampRangeToPages = useCallback((range: Range): Range => {
+    const iframe = iframeRef.current;
+    const doc = iframe?.contentDocument;
+    const scroller = doc?.getElementById('reader-scroller');
+    const span = selectionPagesRef.current;
+    if (!iframe || !doc || !scroller || !span) return range;
+    const width = iframe.clientWidth || window.innerWidth;
+    const height = iframe.clientHeight || window.innerHeight;
+
+    const root = range.commonAncestorContainer.nodeType === Node.TEXT_NODE
+      ? range.commonAncestorContainer.parentNode
+      : range.commonAncestorContainer;
+    if (!root) return range;
+    const pieces: Array<{ node: Text; start: number; end: number; before: number }> = [];
+    let total = 0;
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const text = node as Text;
+      // Only text with a place on the page: the line breaks between paragraphs have none, and would read
+      // as being on any page.
+      if (!range.intersectsNode(text) || text.parentElement?.closest('rt') || !text.data.trim()) continue;
+      const start = text === range.startContainer ? range.startOffset : 0;
+      const end = text === range.endContainer ? range.endOffset : text.length;
+      if (end <= start) continue;
+      pieces.push({ node: text, start, end, before: total });
+      total += end - start;
+    }
+    if (!total) return range;
+    const at = (index: number) => {
+      const piece = pieces.find((item) => index < item.before + item.end - item.start) ?? pieces[pieces.length - 1];
+      return { node: piece.node, offset: piece.start + Math.min(index - piece.before, piece.end - piece.start - 1) };
+    };
+    const pageAt = (index: number) => {
+      const { node: textNode, offset } = at(index);
+      const char = doc.createRange();
+      char.setStart(textNode, offset);
+      char.setEnd(textNode, offset + 1);
+      return pageOfRange(char, scroller, isVertical, width, height);
+    };
+    if (pageAt(0) >= span.from && pageAt(total - 1) <= span.to) return range;
+
+    // The text runs in page order, so the bounds are found by halving.
+    let low = 0;
+    let high = total - 1;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (pageAt(middle) < span.from) low = middle + 1; else high = middle;
+    }
+    const first = low;
+    low = first;
+    high = total - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (pageAt(middle) > span.to) high = middle - 1; else low = middle;
+    }
+    const last = low;
+    if (pageAt(first) < span.from || pageAt(last) > span.to || last < first) return range;
+    const clamped = doc.createRange();
+    const startPoint = at(first);
+    const endPoint = at(last);
+    clamped.setStart(startPoint.node, startPoint.offset);
+    clamped.setEnd(endPoint.node, endPoint.offset + 1);
+    return clamped;
+  }, [isVertical]);
+
   const handleSelection = useCallback(() => {
     const iframe = iframeRef.current;
     if (!iframe || !iframe.contentDocument) return;
     const sel = iframe.contentWindow?.getSelection();
     if (!sel || sel.rangeCount === 0 || !sel.toString().trim()) return;
 
-    const range = sel.getRangeAt(0);
+    // A new selection covers the page it begins on; paging at the edges adds the pages it turns to.
+    const page = currentPageRef.current;
+    const span = selectedTextRef.current ? selectionPagesRef.current : null;
+    selectionPagesRef.current = span
+      ? { from: Math.min(span.from, page), to: Math.max(span.to, page) }
+      : { from: page, to: page };
+    const nativeRange = sel.getRangeAt(0);
+    const range = clampRangeToPages(nativeRange);
+    if (range !== nativeRange && !pointerActiveRef.current) {
+      // Once the finger is off, the highlight shows what will be used.
+      try {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      } catch {
+        // The text below is what counts.
+      }
+    }
     const scroller = iframe.contentDocument.getElementById('reader-scroller');
     const anchor = scroller && !pointerActiveRef.current
       ? captureTextAnnotation(range, scroller, currentSpineRef.current)
@@ -1346,7 +1435,7 @@ export const EpubReader: React.FC<Props> = ({
       selectionRangeRef.current = range.cloneRange();
       selectionAnnotationRef.current = anchor;
     }
-    const selectedTextStr = sel.toString().trim();
+    const selectedTextStr = range.toString().trim();
     const currentSpine = currentSpineRef.current;
     const matchingAnnotation = anchor && textAnnotationsRef.current.find((annotation) =>
       annotation.spineIndex === currentSpine &&
@@ -1360,7 +1449,7 @@ export const EpubReader: React.FC<Props> = ({
     selectedTextAnnotationIdRef.current = annotationId || null;
     setIsSelectionUnderlined(Boolean(annotationId));
 
-    const text = sel.toString().trim();
+    const text = range.toString().trim();
     const rect = range.getBoundingClientRect();
     const iRect = iframe.getBoundingClientRect();
     if (selectedTextRef.current !== text) {
@@ -1411,7 +1500,7 @@ export const EpubReader: React.FC<Props> = ({
       width: rect.width,
       height: rect.height,
     });
-  }, [isNativeAndroid]);
+  }, [clampRangeToPages, isNativeAndroid]);
 
   handleSelectionRef.current = handleSelection;
 
