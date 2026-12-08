@@ -1041,9 +1041,11 @@ export const EpubReader: React.FC<Props> = ({
     img, svg { max-height: ${imgMaxH}; max-width: ${imgMaxW}; object-fit: contain;
       break-inside: avoid-column; page-break-inside: avoid;
       margin: 0.4rem auto; display: inline-block; vertical-align: top; }
+    /* Inline, not inline-block: a box of its own is a place where the line may break, so ！, ？ and … (and
+       the 」 or 。 after them) fell alone to the head of the next line, against the kinsoku rules. */
     .vertical-punctuation, .vertical-number {
       text-orientation: upright; -webkit-text-orientation: upright;
-      display: inline-block; line-height: 1;
+      display: inline; line-height: 1;
     }
     :root { --reader-annotation-line: ${themeColors.isDark ? '#a5b4fc' : '#4338ca'}; --reader-page-bg: ${themeColors.bg}; }
     ::highlight(reader-annotation) {
