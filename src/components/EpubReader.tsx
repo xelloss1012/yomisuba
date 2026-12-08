@@ -1419,7 +1419,11 @@ export const EpubReader: React.FC<Props> = ({
     const nativeRange = sel.getRangeAt(0);
     const range = clampRangeToPages(nativeRange);
     if (range !== nativeRange && !pointerActiveRef.current) {
-      // Once the finger is off, the highlight shows what will be used.
+      // Once the finger is off, the highlight shows what will be used. The clipped selection now starts or
+      // ends right at the page's edge, which must not read as a handle held there: no finger is, and the
+      // page would turn by itself. Until the next touch, the edges do not turn pages.
+      selectionEdgeActivationSuppressedRef.current = true;
+      cancelEdgeActivationRef.current();
       try {
         sel.removeAllRanges();
         sel.addRange(range);
