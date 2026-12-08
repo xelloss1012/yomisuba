@@ -402,6 +402,37 @@ export const EpubReader: React.FC<Props> = ({
   const [imageViewerOffset, setImageViewerOffset] = useState({ x: 0, y: 0 });
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  /**
+   * Two-finger zoom: it enlarges the view of the page, not its text, so the font size and the pagination
+   * stay as they are. The page frame is scaled and moved as a picture would be; taps on it still land on
+   * the right word, since the browser maps them through the scaling.
+   */
+  const zoomRef = useRef({ scale: 1, x: 0, y: 0 });
+  const applyZoom = useCallback((zoom: { scale: number; x: number; y: number }, animate = false) => {
+    const iframe = iframeRef.current;
+    if (!iframe) return;
+    const width = iframe.offsetWidth;
+    const height = iframe.offsetHeight;
+    const scale = Math.min(4, Math.max(1, zoom.scale));
+    // The page always covers its room: it cannot be moved past its own edges.
+    const clamped = {
+      scale,
+      x: Math.min(0, Math.max(width - width * scale, zoom.x)),
+      y: Math.min(0, Math.max(height - height * scale, zoom.y)),
+    };
+    zoomRef.current = clamped;
+    iframe.style.transformOrigin = '0 0';
+    iframe.style.transition = animate ? 'transform 0.2s ease-out' : 'none';
+    iframe.style.transform = scale === 1 ? '' : `translate(${clamped.x}px, ${clamped.y}px) scale(${scale})`;
+    return clamped;
+  }, []);
+  const resetZoom = useCallback((animate = false) => {
+    if (zoomRef.current.scale !== 1) applyZoom({ scale: 1, x: 0, y: 0 }, animate);
+  }, [applyZoom]);
+  // Another page, another chapter: back to the whole page.
+  useEffect(() => {
+    resetZoom();
+  }, [currentPage, currentSpineIndex, resetZoom]);
   const containerRef = useRef<HTMLDivElement>(null);
   const lastSelectionTime = useRef<number>(0);
   const currentPageRef = useRef(0);
@@ -2411,17 +2442,85 @@ export const EpubReader: React.FC<Props> = ({
         // Android WebView routes selection-handle drags outside the document's
         // touch event stream. selectionchange handles those interactions while
         // touch gestures remain available for regular page swipes.
+        // Two-finger zoom, and with the page enlarged, one finger moves it around instead of turning the page.
+        // A finger's place is taken in the frame's own room (unscaled), which stays put while the page moves.
+        const inRoom = (touch: Touch) => {
+          const zoom = zoomRef.current;
+          return { x: zoom.x + touch.clientX * zoom.scale, y: zoom.y + touch.clientY * zoom.scale };
+        };
+        let pinch: { distance: number; scale: number; anchor: { x: number; y: number } } | null = null;
+        // The fingers of a zoom stay a zoom until they all leave: no page turn or tap comes out of it.
+        let zooming = false;
+        let pan: { last: { x: number; y: number }; start: { x: number; y: number }; moved: boolean; beyond: number } | null = null;
+        const releaseNudge = () => {
+          if (!pageNudgeRef.current) return;
+          pageNudgeRef.current = 0;
+          const scroller = doc.getElementById('reader-scroller');
+          if (scroller) scroller.style.transition = 'transform 0.22s cubic-bezier(0.25, 1, 0.5, 1)';
+          updatePagination();
+        };
+        const startPinch = (first: Touch, second: Touch) => {
+          const a = inRoom(first);
+          const b = inRoom(second);
+          const zoom = zoomRef.current;
+          const centre = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          pinch = {
+            distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+            scale: zoom.scale,
+            // The point of the page under the fingers, which stays under them while zooming.
+            anchor: { x: (centre.x - zoom.x) / zoom.scale, y: (centre.y - zoom.y) / zoom.scale },
+          };
+        };
+
         doc.addEventListener('touchstart', (e) => {
           countDebugRef.current('tstart');
           programmaticWordSelectionRef.current = false;
           pointerActiveRef.current = true;
           nativeSelectionTookOverRef.current = false;
           lastPointerActivityRef.current = Date.now();
+          if (e.touches.length >= 2) {
+            zooming = true;
+            pan = null;
+            releaseNudge();
+            setSelectionPos(null);
+            startPinch(e.touches[0], e.touches[1]);
+            return;
+          }
+          if (zooming) return;
+          if (e.touches[0] && zoomRef.current.scale > 1) {
+            const place = inRoom(e.touches[0]);
+            pan = { last: place, start: place, moved: false, beyond: 0 };
+          } else {
+            pan = null;
+          }
           if (e.touches[0]) onStart(e.touches[0].clientX, e.touches[0].clientY);
         }, { passive: true });
         doc.addEventListener('touchmove', (e) => {
           countDebugRef.current('tmove');
           lastPointerActivityRef.current = Date.now();
+          if (zooming) {
+            if (pinch && e.touches.length >= 2) {
+              const a = inRoom(e.touches[0]);
+              const b = inRoom(e.touches[1]);
+              const centre = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+              const scale = Math.min(4, Math.max(1, pinch.scale * Math.hypot(a.x - b.x, a.y - b.y) / pinch.distance));
+              applyZoom({ scale, x: centre.x - pinch.anchor.x * scale, y: centre.y - pinch.anchor.y * scale });
+            }
+            return;
+          }
+          // Not while a long press is selecting text: then the finger is moving the selection.
+          const selectingText = Boolean(iframe.contentWindow?.getSelection()?.toString().trim());
+          if (pan && e.touches[0] && !selectingText) {
+            const place = inRoom(e.touches[0]);
+            const zoom = zoomRef.current;
+            const wantedX = zoom.x + place.x - pan.last.x;
+            const moved = applyZoom({ scale: zoom.scale, x: wantedX, y: zoom.y + place.y - pan.last.y });
+            // How far the finger went on past the page's side: far enough, it turns the page.
+            if (moved) pan.beyond += wantedX - moved.x;
+            pan.last = place;
+            if (Math.hypot(place.x - pan.start.x, place.y - pan.start.y) > 8) pan.moved = true;
+            return;
+          }
           if (e.touches[0]) {
             onMove(e.touches[0].clientX, e.touches[0].clientY);
           }
@@ -2435,13 +2534,43 @@ export const EpubReader: React.FC<Props> = ({
           countDebugRef.current('tend');
           lastTouchEndAt = Date.now();
           if (!isNativeAndroid) pointerActiveRef.current = false;
+          if (zooming) {
+            if (e.touches.length === 0) {
+              zooming = false;
+              pinch = null;
+              // Barely enlarged is taken as back to normal.
+              if (zoomRef.current.scale < 1.08) resetZoom(true);
+            } else if (e.touches.length >= 2) {
+              startPinch(e.touches[0], e.touches[1]);
+            }
+            return;
+          }
+          if (pan?.moved) {
+            const beyond = pan.beyond;
+            pan = null;
+            if (Math.abs(beyond) > 70) {
+              resetZoom();
+              if (isRtl) {
+                if (beyond > 0) doNextRef.current(); else doPrevRef.current();
+              } else {
+                if (beyond < 0) doNextRef.current(); else doPrevRef.current();
+              }
+            }
+            return;
+          }
+          pan = null;
           if (e.changedTouches[0]) {
             const selectedWord = onEnd(e.changedTouches[0].clientX, e.changedTouches[0].clientY);
             if (selectedWord && e.cancelable) e.preventDefault();
           }
         }, { passive: false });
-        doc.addEventListener('touchcancel', () => {
+        doc.addEventListener('touchcancel', (e) => {
           countDebugRef.current('tcancel');
+          pan = null;
+          if (e.touches.length === 0) {
+            zooming = false;
+            pinch = null;
+          }
           nativeSelectionTookOverRef.current = true;
           lastPointerActivityRef.current = Date.now();
           // A swipe the browser cancels never reaches onEnd, so the page would
@@ -3851,6 +3980,13 @@ export const EpubReader: React.FC<Props> = ({
       }
 
       if (!pageText.trim()) {
+        // A page of only pictures: the analysis that follows the reader from page to page has nothing to say
+        // there; asked for by hand (the page's vocabulary), it says why nothing shows.
+        if (!openGlossary) {
+          pageWordsRef.current = [];
+          setPageWords([]);
+          return;
+        }
         throw new Error(t('reader.noVisibleText'));
       }
 
