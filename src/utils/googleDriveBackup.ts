@@ -1416,6 +1416,7 @@ function isReaderSettings(value: unknown): value is ReaderSettingsState {
       || TRANSLATION_LANGUAGES.some(({ code }) => code === settings.translationLanguage))
     && (settings.studyLevel === undefined || [1, 2, 3, 4, 5].includes(settings.studyLevel))
     && (settings.furiganaMode === undefined || FURIGANA_MODES.includes(settings.furiganaMode))
+    && (settings.imageTextReader === undefined || settings.imageTextReader === 'ai' || settings.imageTextReader === 'ocr')
     && (settings.furiganaShownMode === undefined
       || FURIGANA_MODES.some((mode) => mode !== 'hidden' && mode === settings.furiganaShownMode));
 }

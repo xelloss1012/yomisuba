@@ -116,7 +116,7 @@ export const FileDropZone: React.FC<Props> = ({
       return;
     }
     try {
-      onFileLoaded(await importFileAsEpub(file, { textAuthor: t('import.textFileAuthor'), htmlAuthor: t('import.htmlFileAuthor') }));
+      onFileLoaded(await importFileAsEpub(file, { textAuthor: t('import.textFileAuthor'), htmlAuthor: t('import.htmlFileAuthor'), comicAuthor: t('import.comicFileAuthor') }));
     } catch (error) {
       alert(t('import.failed', { message: error instanceof Error ? error.message : String(error) }));
     }
@@ -254,7 +254,7 @@ export const FileDropZone: React.FC<Props> = ({
           <input
             ref={fileInput}
             type="file"
-            accept=".epub,.txt,.text,.html,.htm,.xhtml,application/epub+zip,text/plain,text/html,application/xhtml+xml"
+            accept=".epub,.txt,.text,.html,.htm,.xhtml,.cbz,application/epub+zip,text/plain,text/html,application/xhtml+xml,application/vnd.comicbook+zip,application/x-cbz"
             className="hidden"
             onChange={handleFileInput}
           />

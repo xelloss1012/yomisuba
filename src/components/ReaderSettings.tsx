@@ -1,7 +1,7 @@
 import React from 'react';
 import { AiProvider, FontFamily, ReaderSettingsState, ReaderTheme } from '../types/epub';
 import { X, Type, AlignLeft, Sun, BookOpen, Compass, Languages } from 'lucide-react';
-import { DEFAULT_OPENROUTER_MODEL, OPENROUTER_MODEL_PRESETS } from '../utils/aiTranslation';
+import { AI_VISION_PROVIDERS, DEFAULT_OPENROUTER_MODEL, OPENROUTER_MODEL_PRESETS } from '../utils/aiTranslation';
 import {
   AVAILABLE_LANGUAGES,
   resolveTranslationLanguage,
@@ -56,6 +56,8 @@ export const ReaderSettings: React.FC<Props> = ({
     { id: 'serif', label: t('settings.fontSerif'), sample: 'Typography', family: 'Georgia, serif' },
     { id: 'sans', label: 'Sans-serif', sample: 'Typography', family: 'system-ui, sans-serif' },
   ];
+  // Whether a key is set for an AI that reads pictures.
+  const hasVisionKey = AI_VISION_PROVIDERS.some((provider) => Boolean(settings.aiApiKeys[provider]?.trim()));
   const aiProviders: { id: AiProvider; label: string; hint: string }[] = [
     { id: 'gemini', label: 'Google Gemini', hint: 'AIza...' },
     { id: 'openai', label: 'ChatGPT / OpenAI', hint: 'sk-...' },
@@ -500,6 +502,39 @@ export const ReaderSettings: React.FC<Props> = ({
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* Lo que lee el texto de las imágenes (bocadillos) */}
+            <div className="mt-6">
+              <label className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2 block">
+                {t('settings.imageTextSection')}
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  ['ai', t('settings.imageTextAi')],
+                  ['ocr', t('settings.imageTextOcr')],
+                ] as const).map(([value, label]) => {
+                  const current = settings.imageTextReader ?? (hasVisionKey ? 'ai' : 'ocr');
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => onUpdateSettings({ imageTextReader: value })}
+                      className={`py-2 rounded-xl border text-xs font-medium transition-all ${
+                        current === value
+                          ? 'border-indigo-600 bg-indigo-50/70 text-indigo-700 dark:bg-indigo-950/40 dark:border-indigo-500 dark:text-indigo-300 font-bold'
+                          : 'border-zinc-200 dark:border-zinc-700 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11px] text-zinc-500 dark:text-zinc-400">{t('settings.imageTextNote')}</p>
+              {(settings.imageTextReader ?? (hasVisionKey ? 'ai' : 'ocr')) === 'ai' && !hasVisionKey && (
+                <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">{t('settings.imageTextNoKey')}</p>
+              )}
             </div>
           </div>
         </div>

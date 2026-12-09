@@ -871,6 +871,7 @@ export const App: React.FC = () => {
     sharedToBook(payload, {
       textAuthor: t('import.textFileAuthor', language),
       htmlAuthor: t('import.htmlFileAuthor', language),
+      comicAuthor: t('import.comicFileAuthor', language),
       fallbackAuthor: t('import.htmlFileAuthor', language),
       pastedAuthor: t('import.pastedAuthor', language),
     }).then((file) => openBook(file), (error) => {

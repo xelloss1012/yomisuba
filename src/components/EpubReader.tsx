@@ -33,6 +33,7 @@ import {
 import { AI_PROVIDER_LABELS, AI_VISION_PROVIDERS, DEFAULT_OPENROUTER_MODEL, readImageTextWithAi, resolveOpenRouterModel } from '../utils/aiTranslation';
 import { cropPageRegion, CroppedRegion, FrameRect, normalizeReadText, pageShowsImage } from '../utils/imageText';
 import { BubbleReadStatus, BubbleTextPanel } from './BubbleTextPanel';
+import { readImageTextWithOcr } from '../utils/imageOcr';
 import {
   applyTextAnnotations,
   captureTextAnnotation,
@@ -408,6 +409,8 @@ export const EpubReader: React.FC<Props> = ({
   const [bubbleOutline, setBubbleOutline] = useState<Array<{ x: number; y: number }> | null>(null);
   const [bubbleRead, setBubbleRead] = useState<{ image: string | null; status: BubbleReadStatus; text: string; error: string } | null>(null);
   const bubbleCropRef = useRef<CroppedRegion | null>(null);
+  // A long press on a picture starts drawing around a bubble (set where that is defined).
+  const startBubbleModeRef = useRef<() => void>(() => {});
   const bubbleRequestRef = useRef(0);
   const [imageViewerSrc, setImageViewerSrc] = useState<string | null>(null);
   const [imageViewerScale, setImageViewerScale] = useState(1);
@@ -920,9 +923,12 @@ export const EpubReader: React.FC<Props> = ({
     });
 
     const bodyContent = parsed.body.innerHTML;
+    // A page of pictures only (a manga, a comic, an illustration): the picture takes the whole screen,
+    // without the margins kept around text, each picture a page of its own.
+    const imageOnly = !(parsed.body.textContent || '').trim() && Boolean(parsed.body.querySelector('img, svg, image'));
     const fontCss = getFontFamilyCss(settings.fontFamily);
     const mobile = window.innerWidth < 640;
-    const sidePad = mobile ? 16 : 44;
+    const sidePad = imageOnly ? 0 : mobile ? 16 : 44;
     // Keep only a small permanent margin. The outer reader viewport
     // reserves the larger header/footer areas only while the UI is open.
     const pageColumnWidth = `calc(100vw - ${sidePad * 2}px)`;
@@ -930,8 +936,8 @@ export const EpubReader: React.FC<Props> = ({
     // On a phone the text sits a little high: the buttons of the footer stay at the bottom while reading,
     // and a tap on the last line must not land on them. The page keeps its length (the two add up to the
     // same), and the room above stays inside the safe area, under the status bar and the camera.
-    const padTop = mobile ? 8 : 32;
-    const padBottom = mobile ? 62 : 40;
+    const padTop = imageOnly ? 0 : mobile ? 8 : 32;
+    const padBottom = imageOnly ? 0 : mobile ? 62 : 40;
     const pad = `${padTop}px 0 ${padBottom}px`;
     // In vertical-rl a page is a column: its inline size is the screen height
     // minus the top and bottom padding, and the gap between columns equals that
@@ -1053,6 +1059,13 @@ export const EpubReader: React.FC<Props> = ({
     img, svg { max-height: ${imgMaxH}; max-width: ${imgMaxW}; object-fit: contain;
       break-inside: avoid-column; page-break-inside: avoid;
       margin: 0.4rem auto; display: inline-block; vertical-align: top; }
+    ${imageOnly ? `
+    #reader-scroller * { margin: 0; padding: 0; }
+    #reader-scroller img, #reader-scroller > svg, #reader-scroller :not(svg) > svg {
+      display: block; width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh;
+      object-fit: contain; margin: 0;
+    }
+    ` : ''}
     /* Inline, not inline-block: a box of its own is a place where the line may break, so ！, ？ and … (and
        the 」 or 。 after them) fell alone to the head of the next line, against the kinsoku rules. */
     .vertical-punctuation, .vertical-number {
@@ -2498,6 +2511,12 @@ export const EpubReader: React.FC<Props> = ({
         document.addEventListener('selectionchange', onSelectionChange);
         doc.addEventListener('contextmenu', (e) => {
           e.preventDefault();
+          // A right click (or a long press that the browser reports as one) on a picture reads a bubble.
+          if ((e.target as Element | null)?.closest?.('img, svg') && !iframe.contentWindow?.getSelection()?.toString().trim()) {
+            cancelLongPress();
+            startBubbleModeRef.current();
+            return;
+          }
           cancelEdgeActivationRef.current();
           clearSelectionEdgeIndicator();
           if (!isNativeAndroid || !e.isTrusted || !selectedTextRef.current) return;
@@ -2559,6 +2578,12 @@ export const EpubReader: React.FC<Props> = ({
         // The fingers of a zoom stay a zoom until they all leave: no page turn or tap comes out of it.
         let zooming = false;
         let pan: { last: { x: number; y: number }; start: { x: number; y: number }; moved: boolean; beyond: number } | null = null;
+        // A long press on a picture (still, one finger) starts reading a speech bubble.
+        let longPress: { x: number; y: number; timer: number } | null = null;
+        const cancelLongPress = () => {
+          if (longPress) window.clearTimeout(longPress.timer);
+          longPress = null;
+        };
         const releaseNudge = () => {
           if (!pageNudgeRef.current) return;
           pageNudgeRef.current = 0;
@@ -2586,6 +2611,7 @@ export const EpubReader: React.FC<Props> = ({
           nativeSelectionTookOverRef.current = false;
           lastPointerActivityRef.current = Date.now();
           if (e.touches.length >= 2) {
+            cancelLongPress();
             zooming = true;
             pan = null;
             releaseNudge();
@@ -2600,11 +2626,26 @@ export const EpubReader: React.FC<Props> = ({
           } else {
             pan = null;
           }
+          cancelLongPress();
+          const pressed = e.touches[0];
+          if (pressed && (e.target as Element | null)?.closest?.('img, svg')) {
+            longPress = {
+              x: pressed.clientX,
+              y: pressed.clientY,
+              timer: window.setTimeout(() => {
+                longPress = null;
+                if (!iframe.contentWindow?.getSelection()?.toString().trim()) startBubbleModeRef.current();
+              }, 550),
+            };
+          }
           if (e.touches[0]) onStart(e.touches[0].clientX, e.touches[0].clientY);
         }, { passive: true });
         doc.addEventListener('touchmove', (e) => {
           countDebugRef.current('tmove');
           lastPointerActivityRef.current = Date.now();
+          if (longPress && e.touches[0] && Math.hypot(e.touches[0].clientX - longPress.x, e.touches[0].clientY - longPress.y) > 10) {
+            cancelLongPress();
+          }
           if (zooming) {
             if (pinch && e.touches.length >= 2) {
               const a = inRoom(e.touches[0]);
@@ -2639,6 +2680,7 @@ export const EpubReader: React.FC<Props> = ({
         // Cancelling this touchend stops the browser from emitting them at all.
         doc.addEventListener('touchend', (e) => {
           countDebugRef.current('tend');
+          cancelLongPress();
           lastTouchEndAt = Date.now();
           if (!isNativeAndroid) pointerActiveRef.current = false;
           if (zooming) {
@@ -3913,6 +3955,8 @@ export const EpubReader: React.FC<Props> = ({
     () => configuredAiProviders.find((provider) => AI_VISION_PROVIDERS.includes(provider)),
     [configuredAiProviders],
   );
+  // Unset: the AI when there is a key for one that sees, otherwise OCR on the device.
+  const imageTextReader = settings.imageTextReader ?? (visionProvider ? 'ai' : 'ocr');
 
   // The button shows only on pages that show a picture.
   useEffect(() => {
@@ -3931,15 +3975,21 @@ export const EpubReader: React.FC<Props> = ({
   const readBubbleCrop = useCallback(async (crop: CroppedRegion) => {
     const provider = visionProvider;
     const apiKey = provider ? settings.aiApiKeys[provider]?.trim() : undefined;
-    if (!provider || !apiKey) return;
+    if (imageTextReader === 'ai' && (!provider || !apiKey)) return;
     const request = bubbleRequestRef.current + 1;
     bubbleRequestRef.current = request;
     setBubbleRead({ image: crop.dataUrl, status: 'reading', text: '', error: '' });
     try {
-      const model = provider === 'openrouter'
-        ? await resolveOpenRouterModel(settings.openRouterModel?.trim() || DEFAULT_OPENROUTER_MODEL)
-        : undefined;
-      const text = normalizeReadText(await readImageTextWithAi(provider, apiKey, crop, model));
+      let read: string;
+      if (imageTextReader === 'ocr' || !provider || !apiKey) {
+        read = await readImageTextWithOcr(crop);
+      } else {
+        const model = provider === 'openrouter'
+          ? await resolveOpenRouterModel(settings.openRouterModel?.trim() || DEFAULT_OPENROUTER_MODEL)
+          : undefined;
+        read = await readImageTextWithAi(provider, apiKey, crop, model);
+      }
+      const text = normalizeReadText(read);
       if (request !== bubbleRequestRef.current) return;
       setBubbleRead(text
         ? { image: crop.dataUrl, status: 'ready', text, error: '' }
@@ -3953,16 +4003,18 @@ export const EpubReader: React.FC<Props> = ({
         error: t('bubble.error', { message: error instanceof Error ? error.message : String(error) }),
       });
     }
-  }, [settings.aiApiKeys, settings.openRouterModel, t, visionProvider]);
+  }, [imageTextReader, settings.aiApiKeys, settings.openRouterModel, t, visionProvider]);
 
   const startBubbleMode = useCallback(() => {
-    if (!visionProvider) {
+    if (imageTextReader === 'ai' && !visionProvider) {
       showWordAnalysisError(t('bubble.needsKey'));
       return;
     }
     setBubbleOutline(null);
     setIsBubbleMode(true);
-  }, [showWordAnalysisError, t, visionProvider]);
+  }, [imageTextReader, showWordAnalysisError, t, visionProvider]);
+
+  startBubbleModeRef.current = startBubbleMode;
 
   const cancelBubbleMode = useCallback(() => {
     setIsBubbleMode(false);
@@ -4943,7 +4995,9 @@ export const EpubReader: React.FC<Props> = ({
         status={bubbleRead?.status ?? 'reading'}
         text={bubbleRead?.text ?? ''}
         error={bubbleRead?.error ?? ''}
-        providerLabel={visionProvider ? AI_PROVIDER_LABELS[visionProvider] : ''}
+        readingMessage={imageTextReader === 'ocr' || !visionProvider
+          ? t('bubble.readingOcr')
+          : t('bubble.reading', { provider: AI_PROVIDER_LABELS[visionProvider] })}
         onChangeText={(text) => setBubbleRead((current) => (current ? { ...current, text } : current))}
         onLookup={lookUpBubbleText}
         onRetry={retryBubble}

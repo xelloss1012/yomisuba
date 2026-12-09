@@ -107,6 +107,8 @@ export function pageShowsImage(doc: Document, frameWidth: number, frameHeight: n
 export interface CroppedRegion extends AiImage {
   /** For showing the cut beside its text. */
   dataUrl: string;
+  width: number;
+  height: number;
 }
 
 /**
@@ -144,7 +146,7 @@ export async function cropPageRegion(doc: Document, region: FrameRect, frameWidt
   const picture = await loadPicture(image.source);
   context.drawImage(picture, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
   const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-  return { mimeType: 'image/jpeg', base64: dataUrl.slice(dataUrl.indexOf(',') + 1), dataUrl };
+  return { mimeType: 'image/jpeg', base64: dataUrl.slice(dataUrl.indexOf(',') + 1), dataUrl, width: canvas.width, height: canvas.height };
 }
 
 /** Vertical presentation forms that a transcription may keep, as the ordinary marks. */

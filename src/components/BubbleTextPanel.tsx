@@ -13,7 +13,8 @@ interface Props {
   status: BubbleReadStatus;
   text: string;
   error: string;
-  providerLabel: string;
+  /** What shows while the text is being read (who reads it). */
+  readingMessage: string;
   onChangeText: (text: string) => void;
   /** A word, or the whole text, to look up and translate. */
   onLookup: (text: string) => void;
@@ -39,7 +40,7 @@ export const BubbleTextPanel: React.FC<Props> = ({
   status,
   text,
   error,
-  providerLabel,
+  readingMessage,
   onChangeText,
   onLookup,
   onRetry,
@@ -113,7 +114,7 @@ export const BubbleTextPanel: React.FC<Props> = ({
           {status === 'reading' && (
             <div className="flex items-center justify-center gap-2 py-4 text-sm text-zinc-600 dark:text-zinc-300">
               <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
-              <span>{t('bubble.reading', { provider: providerLabel })}</span>
+              <span>{readingMessage}</span>
             </div>
           )}
 

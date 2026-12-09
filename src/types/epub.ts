@@ -53,6 +53,8 @@ export interface ParsedEpub {
   close: () => void;
 }
 
+export type ImageTextReader = 'ai' | 'ocr';
+
 export interface ReaderSettingsState {
   writingMode: WritingMode;
   progressionDirection: ProgressionDirection;
@@ -72,6 +74,9 @@ export interface ReaderSettingsState {
   letterSpacing: number; // in em
   aiApiKeys: Partial<Record<AiProvider, string>>;
   openRouterModel: string;
+  /** What reads the text of pictures (speech bubbles): an AI that sees, or OCR on the device. Unset: the
+   * AI when a key for one is set, otherwise OCR. */
+  imageTextReader?: ImageTextReader;
   paginationMode: PaginationMode;
   language: UiLanguage;
   /** Target of translations; unset means "follow the interface" (see resolveTranslationLanguage). */

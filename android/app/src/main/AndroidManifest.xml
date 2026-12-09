@@ -37,6 +37,8 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-cbz" />
             </intent-filter>
             <!-- Files opened with Yomisuba from a file manager. -->
             <intent-filter>
@@ -47,6 +49,8 @@
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="text/html" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-cbz" />
             </intent-filter>
             <!-- "Yomisuba" in the menu of selected text. -->
             <intent-filter>
