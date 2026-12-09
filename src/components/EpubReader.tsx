@@ -412,7 +412,15 @@ export const EpubReader: React.FC<Props> = ({
   const bubbleResultsRef = useRef<Partial<Record<ImageTextReader, { text: string; error: string }>>>({});
   const bubbleCropRef = useRef<CroppedRegion | null>(null);
   // A long press on a picture starts drawing around a bubble (set where that is defined).
-  const startBubbleModeRef = useRef<() => void>(() => {});
+  const startBubbleModeRef = useRef<() => boolean>(() => false);
+  // The finger that started the bubble mode with a long press keeps drawing the outline, from inside the
+  // page's frame, whose touches the outline layer does not receive (set where that is defined).
+  const bubbleOutlineFromFrameRef = useRef({
+    begin: (point: { x: number; y: number }) => { void point; },
+    extend: (point: { x: number; y: number }) => { void point; },
+    end: () => {},
+    cancel: () => {},
+  });
   const bubbleRequestRef = useRef(0);
   const [imageViewerSrc, setImageViewerSrc] = useState<string | null>(null);
   const [imageViewerScale, setImageViewerScale] = useState(1);
@@ -2516,7 +2524,12 @@ export const EpubReader: React.FC<Props> = ({
           // A right click (or a long press that the browser reports as one) on a picture reads a bubble.
           if ((e.target as Element | null)?.closest?.('img, svg') && !iframe.contentWindow?.getSelection()?.toString().trim()) {
             cancelLongPress();
-            startBubbleModeRef.current();
+            if (drawingBubble) return;
+            // A long press (the finger still down) goes on to draw the outline; a right click does not.
+            if (startBubbleModeRef.current() && touchDown) {
+              drawingBubble = true;
+              bubbleOutlineFromFrameRef.current.begin(toScreen(lastTouchPoint.x, lastTouchPoint.y));
+            }
             return;
           }
           cancelEdgeActivationRef.current();
@@ -2582,6 +2595,17 @@ export const EpubReader: React.FC<Props> = ({
         let pan: { last: { x: number; y: number }; start: { x: number; y: number }; moved: boolean; beyond: number } | null = null;
         // A long press on a picture (still, one finger) starts reading a speech bubble.
         let longPress: { x: number; y: number; timer: number } | null = null;
+        // Whether the finger of a long press is drawing a bubble's outline.
+        let drawingBubble = false;
+        let touchDown = false;
+        let lastTouchPoint = { x: 0, y: 0 };
+        // From the frame's own coordinates to the screen's, whatever zoom shows the frame.
+        const toScreen = (x: number, y: number) => {
+          const frame = iframe.getBoundingClientRect();
+          const scaleX = frame.width / (iframe.offsetWidth || frame.width);
+          const scaleY = frame.height / (iframe.offsetHeight || frame.height);
+          return { x: frame.left + x * scaleX, y: frame.top + y * scaleY };
+        };
         const cancelLongPress = () => {
           if (longPress) window.clearTimeout(longPress.timer);
           longPress = null;
@@ -2636,15 +2660,29 @@ export const EpubReader: React.FC<Props> = ({
               y: pressed.clientY,
               timer: window.setTimeout(() => {
                 longPress = null;
-                if (!iframe.contentWindow?.getSelection()?.toString().trim()) startBubbleModeRef.current();
+                if (iframe.contentWindow?.getSelection()?.toString().trim()) return;
+                // The mode starts with the finger still down, which goes on to draw the outline.
+                if (startBubbleModeRef.current()) {
+                  drawingBubble = true;
+                  bubbleOutlineFromFrameRef.current.begin(toScreen(lastTouchPoint.x, lastTouchPoint.y));
+                }
               }, 550),
             };
           }
-          if (e.touches[0]) onStart(e.touches[0].clientX, e.touches[0].clientY);
+          touchDown = true;
+          if (e.touches[0]) {
+            lastTouchPoint = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            onStart(e.touches[0].clientX, e.touches[0].clientY);
+          }
         }, { passive: true });
         doc.addEventListener('touchmove', (e) => {
           countDebugRef.current('tmove');
           lastPointerActivityRef.current = Date.now();
+          if (e.touches[0]) lastTouchPoint = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          if (drawingBubble) {
+            if (e.touches[0]) bubbleOutlineFromFrameRef.current.extend(toScreen(e.touches[0].clientX, e.touches[0].clientY));
+            return;
+          }
           if (longPress && e.touches[0] && Math.hypot(e.touches[0].clientX - longPress.x, e.touches[0].clientY - longPress.y) > 10) {
             cancelLongPress();
           }
@@ -2685,6 +2723,12 @@ export const EpubReader: React.FC<Props> = ({
           cancelLongPress();
           lastTouchEndAt = Date.now();
           if (!isNativeAndroid) pointerActiveRef.current = false;
+          touchDown = e.touches.length > 0;
+          if (drawingBubble) {
+            drawingBubble = false;
+            bubbleOutlineFromFrameRef.current.end();
+            return;
+          }
           if (zooming) {
             if (e.touches.length === 0) {
               zooming = false;
@@ -2718,6 +2762,12 @@ export const EpubReader: React.FC<Props> = ({
         doc.addEventListener('touchcancel', (e) => {
           countDebugRef.current('tcancel');
           pan = null;
+          touchDown = e.touches.length > 0;
+          // The browser took the touch over: the outline is drawn again with a new touch.
+          if (drawingBubble) {
+            drawingBubble = false;
+            bubbleOutlineFromFrameRef.current.cancel();
+          }
           if (e.touches.length === 0) {
             zooming = false;
             pinch = null;
@@ -4013,13 +4063,15 @@ export const EpubReader: React.FC<Props> = ({
     setBubbleRead({ image: crop.dataUrl, status: result.text ? 'ready' : 'error', ...result, reader });
   }, [imageTextReader, settings.aiApiKeys, settings.openRouterModel, t, visionProvider]);
 
-  const startBubbleMode = useCallback(() => {
+  /** Whether the mode started (it does not without the key for the AI it is set to use). */
+  const startBubbleMode = useCallback((): boolean => {
     if (imageTextReader === 'ai' && !visionProvider) {
       showWordAnalysisError(t('bubble.needsKey'));
-      return;
+      return false;
     }
     setBubbleOutline(null);
     setIsBubbleMode(true);
+    return true;
   }, [imageTextReader, showWordAnalysisError, t, visionProvider]);
 
   startBubbleModeRef.current = startBubbleMode;
@@ -4080,6 +4132,31 @@ export const EpubReader: React.FC<Props> = ({
     bubbleCropRef.current = crop;
     await readBubbleCrop(crop);
   }, [readBubbleCrop, t]);
+
+  // The outline drawn by the finger of the long press, which goes on pressing the page's frame.
+  const frameOutlineRef = useRef<Array<{ x: number; y: number }> | null>(null);
+  bubbleOutlineFromFrameRef.current = {
+    begin: (point) => {
+      frameOutlineRef.current = [point];
+      setBubbleOutline([point]);
+    },
+    extend: (point) => {
+      if (!frameOutlineRef.current) return;
+      frameOutlineRef.current = [...frameOutlineRef.current, point];
+      setBubbleOutline(frameOutlineRef.current);
+    },
+    // Released: read what it went round. Released without going round anything, the mode waits for an
+    // outline drawn with a new touch.
+    end: () => {
+      const outline = frameOutlineRef.current;
+      frameOutlineRef.current = null;
+      if (outline) void finishBubbleOutline(outline);
+    },
+    cancel: () => {
+      frameOutlineRef.current = null;
+      setBubbleOutline(null);
+    },
+  };
 
   const retryBubble = useCallback(() => {
     if (bubbleCropRef.current) void readBubbleCrop(bubbleCropRef.current, bubbleRead?.reader);
