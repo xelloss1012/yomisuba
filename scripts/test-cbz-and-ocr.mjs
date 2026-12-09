@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import JSZip from 'jszip';
 import { createServer } from 'vite';
@@ -83,13 +84,81 @@ try {
   assert.equal(titleOfPictures(['Naruto v01 - p001.jpg', 'Naruto v01 - p002.jpg'], 'x'), 'Naruto v01');
   assert.equal(titleOfPictures(['001.jpg', '002.jpg'], 'Cómic'), 'Cómic', 'only numbers: the fallback');
 
+  // A RAR archive (CBR): written here as RAR 4 with stored (uncompressed) files, which unrar reads.
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = (bytes) => {
+    let crc = 0xffffffff;
+    for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const block = (fields) => {
+    // fields: the header from HEAD_TYPE on; the CRC of those bytes goes first.
+    const body = Buffer.from(fields);
+    const head = Buffer.alloc(2);
+    head.writeUInt16LE(crc32(body) & 0xffff);
+    return Buffer.concat([head, body]);
+  };
+  const rarFile = (name, content) => {
+    const nameBytes = Buffer.from(name, 'utf8');
+    const data = Buffer.from(content);
+    const header = Buffer.alloc(30 + nameBytes.length);
+    header.writeUInt8(0x74, 0);
+    header.writeUInt16LE(0x8000, 1);
+    header.writeUInt16LE(32 + nameBytes.length, 3);
+    header.writeUInt32LE(data.length, 5);
+    header.writeUInt32LE(data.length, 9);
+    header.writeUInt8(2, 13);
+    header.writeUInt32LE(crc32(data), 14);
+    header.writeUInt32LE(0x5a210000, 18);
+    header.writeUInt8(20, 22);
+    header.writeUInt8(0x30, 23);
+    header.writeUInt16LE(nameBytes.length, 24);
+    header.writeUInt32LE(0x20, 26);
+    nameBytes.copy(header, 30);
+    return Buffer.concat([block(header), data]);
+  };
+  const main = Buffer.alloc(11);
+  main.writeUInt8(0x73, 0);
+  main.writeUInt16LE(0, 1);
+  main.writeUInt16LE(13, 3);
+  const end = Buffer.alloc(5);
+  end.writeUInt8(0x7b, 0);
+  end.writeUInt16LE(0x4000, 1);
+  end.writeUInt16LE(7, 3);
+  const rar = Buffer.concat([
+    Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x00]),
+    block(main),
+    rarFile('Tomo\p10.jpg', [3]),
+    rarFile('Tomo\p2.png', [2]),
+    rarFile('Tomo\p1.png', [1]),
+    rarFile('Tomo\leeme.txt', 'x'),
+    rarFile('ComicInfo.xml', '<ComicInfo><Title>Tomo de prueba</Title><Writer>Autora</Writer></ComicInfo>'),
+    block(end),
+  ]);
+  const { rarToEpub } = await server.ssrLoadModule('/src/utils/rarToEpub.ts');
+  const wasm = readFileSync(resolve(root, 'node_modules/node-unrar-js/esm/js/unrar.wasm'));
+  const fromRar = await rarToEpub(rar.buffer.slice(rar.byteOffset, rar.byteOffset + rar.length), { fallbackTitle: 'x', author: 'CBR' }, wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.length));
+  assert.equal(fromRar.title, 'Tomo de prueba');
+  const rarBook = await JSZip.loadAsync(await fromRar.blob.arrayBuffer());
+  assert.match(await rarBook.file('OEBPS/content.opf').async('string'), /<dc:creator>Autora<\/dc:creator>/);
+  const rarPages = await Promise.all([0, 1, 2].map(async (index) => {
+    const image = (await rarBook.file(`OEBPS/p${index}.xhtml`).async('string')).match(/src="([^"]+)"/)[1];
+    return (await rarBook.file(`OEBPS/${image}`).async('uint8array'))[0];
+  }));
+  assert.deepEqual(rarPages, [1, 2, 3], 'RAR pages in the order of their numbers');
+  assert.equal(rarBook.file('OEBPS/p3.xhtml'), null, 'only pictures are pages');
+
   // What Tesseract returns, as Japanese is written.
   assert.equal(cleanOcrText('あ れ …財 布 を\n忘 れ ち ゃ っ た !'), 'あれ…財布を忘れちゃった！');
   assert.equal(cleanOcrText('、駅 前 の 店 街 。 |'), '駅前の店街。');
   assert.equal(cleanOcrText('おはよう ?\n\n今日は'), 'おはよう？\n今日は');
   assert.equal(cleanOcrText('BANG ! BOOM'), 'BANG ! BOOM', 'not Japanese: spaces stay');
 
-  console.log('PASS: comic book archives, ZIPs and loose pictures open as picture books, and OCR text reads as Japanese is written.');
+  console.log('PASS: comic book archives (CBZ, CBR), ZIPs and loose pictures open as picture books, and OCR text reads as Japanese is written.');
 } finally {
   await server.close();
 }

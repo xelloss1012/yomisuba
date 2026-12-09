@@ -1,17 +1,21 @@
 import { cbzToEpub, isPagePictureName, picturesToEpub, sortPagePictures, titleOfPictures, zipIsEpub } from './cbzToEpub';
 import { decodeHtml, htmlToEpub } from './htmlToEpub';
+import { rarToEpub } from './rarToEpub';
 import { decodeText, textToEpub } from './textToEpub';
 
 // A comic book archive: checked first, since it is a ZIP too.
 const isCbz = (file: File) => /\.cbz$/i.test(file.name) || /comicbook|cbz/i.test(file.type);
 // A ZIP file: an EPUB or, if it is not one, a bundle of page pictures.
 const isZip = (file: File) => /\.zip$/i.test(file.name);
+// A comic book archive in RAR (CBR), or a plain RAR of pictures.
+const isRar = (file: File) => /\.(cbr|rar)$/i.test(file.name) || /rar/i.test(file.type);
 const isEpub = (file: File) => /\.epub$/i.test(file.name) || file.type.includes('epub') || file.type.includes('zip');
 const isPlainText = (file: File) => /\.(txt|text)$/i.test(file.name) || file.type === 'text/plain';
 const isHtml = (file: File) => /\.(html?|xhtml)$/i.test(file.name) || file.type === 'text/html' || file.type === 'application/xhtml+xml';
 
-/** Whether the app can open this file: an EPUB, or a text, HTML or comic book (CBZ, ZIP) file it converts. */
-export const isImportable = (file: File): boolean => isCbz(file) || isZip(file) || isEpub(file) || isPlainText(file) || isHtml(file);
+/** Whether the app can open this file: an EPUB, or a text, HTML or comic book (CBZ, CBR, ZIP, RAR) file it converts. */
+export const isImportable = (file: File): boolean =>
+  isCbz(file) || isRar(file) || isZip(file) || isEpub(file) || isPlainText(file) || isHtml(file);
 
 export interface ImportLabels {
   /** Shown as the author of a text file that does not say. */
@@ -27,6 +31,10 @@ const asEpubFile = (blob: Blob, title: string) => new File([blob], `${title}.epu
 /** The file as something the reader opens: an EPUB as it is, text, HTML and comic books converted to one. */
 export async function importFileAsEpub(file: File, labels: ImportLabels): Promise<File> {
   const fallbackTitle = file.name.replace(/\.[^.]+$/, '');
+  if (isRar(file)) {
+    const comic = await rarToEpub(await file.arrayBuffer(), { fallbackTitle, author: labels.comicAuthor || 'CBR' });
+    return asEpubFile(comic.blob, comic.title);
+  }
   if (isCbz(file) || (isZip(file) && !(await zipIsEpub(await file.arrayBuffer())))) {
     const comic = await cbzToEpub(await file.arrayBuffer(), { fallbackTitle, author: labels.comicAuthor || 'CBZ' });
     return asEpubFile(comic.blob, comic.title);

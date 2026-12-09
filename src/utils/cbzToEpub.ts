@@ -128,23 +128,21 @@ ${spine.join('\n')}
   return book.generateAsync({ type: 'blob', mimeType: 'application/epub+zip' });
 }
 
-/** A comic book archive (CBZ, or a plain ZIP of pictures) as an EPUB of picture pages. */
-export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise<{ blob: Blob; title: string }> {
-  const archive = await JSZip.loadAsync(data);
-  const entries = sortPagePictures(Object.values(archive.files)
-    .filter((entry) => !entry.dir && !/(^|\/)(__MACOSX|\.)/.test(entry.name))
-    .filter((entry) => isPagePictureName(entry.name)));
-  if (!entries.length) throw new Error('The archive has no pictures.');
-
-  const infoEntry = Object.values(archive.files).find((entry) => /(^|\/)comicinfo\.xml$/i.test(entry.name));
-  const info = infoEntry ? await infoEntry.async('string') : '';
+/**
+ * The files of a comic book archive (whatever the archive: ZIP or RAR) as an EPUB of picture pages: its
+ * pictures in the order of their names, junk left out, and the details of its ComicInfo.xml.
+ */
+export async function comicFilesToEpub(files: PagePicture[], options: CbzOptions): Promise<{ blob: Blob; title: string }> {
+  const pages = sortPagePictures(files.filter((file) => !/(^|\/)(__MACOSX|\.)/.test(file.name) && isPagePictureName(file.name)));
+  if (!pages.length) throw new Error('The archive has no pictures.');
+  const infoFile = files.find((file) => /(^|\/)comicinfo\.xml$/i.test(file.name));
+  const info = infoFile ? new TextDecoder().decode(infoFile.data) : '';
   const series = comicInfoField(info, 'Series');
   const number = comicInfoField(info, 'Number');
   const title = comicInfoField(info, 'Title')
     || (series ? `${series}${number ? ` ${number}` : ''}` : '')
     || options.fallbackTitle;
   const author = comicInfoField(info, 'Writer') || comicInfoField(info, 'Penciller') || options.author;
-  const pages = await Promise.all(entries.map(async (entry) => ({ name: entry.name, data: await entry.async('uint8array') })));
   const blob = await picturesToEpub(pages, {
     title,
     author,
@@ -153,6 +151,15 @@ export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise
     language: comicInfoField(info, 'LanguageISO') || 'ja',
   });
   return { blob, title };
+}
+
+/** A comic book archive (CBZ, or a plain ZIP of pictures) as an EPUB of picture pages. */
+export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise<{ blob: Blob; title: string }> {
+  const archive = await JSZip.loadAsync(data);
+  const wanted = Object.values(archive.files)
+    .filter((entry) => !entry.dir && (isPagePictureName(entry.name) || /(^|\/)comicinfo\.xml$/i.test(entry.name)));
+  const files = await Promise.all(wanted.map(async (entry) => ({ name: entry.name, data: await entry.async('uint8array') })));
+  return comicFilesToEpub(files, options);
 }
 
 /**

@@ -270,7 +270,7 @@ export const FileDropZone: React.FC<Props> = ({
           <input
             ref={fileInput}
             type="file"
-            accept=".epub,.txt,.text,.html,.htm,.xhtml,.cbz,.zip,application/epub+zip,text/plain,text/html,application/xhtml+xml,application/vnd.comicbook+zip,application/x-cbz,application/zip"
+            accept=".epub,.txt,.text,.html,.htm,.xhtml,.cbz,.zip,.cbr,.rar,application/epub+zip,text/plain,text/html,application/xhtml+xml,application/vnd.comicbook+zip,application/x-cbz,application/zip,application/vnd.comicbook-rar,application/x-cbr,application/vnd.rar,application/x-rar-compressed"
             className="hidden"
             onChange={handleFileInput}
           />
