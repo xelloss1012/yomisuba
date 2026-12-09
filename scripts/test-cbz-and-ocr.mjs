@@ -48,13 +48,48 @@ try {
   assert.match(await (await JSZip.loadAsync(await plain.blob.arrayBuffer())).file('OEBPS/content.opf').async('string'), /page-progression-direction="ltr"/);
   await assert.rejects(cbzToEpub(await new JSZip().generateAsync({ type: 'arraybuffer' }), { fallbackTitle: 'x', author: 'y' }));
 
+  // A ZIP of pictures opens as a comic; a ZIP that is an EPUB stays as it is.
+  const { importFileAsEpub, importPicturesAsEpub } = await server.ssrLoadModule('/src/utils/importFile.ts');
+  const { titleOfPictures } = await server.ssrLoadModule('/src/utils/cbzToEpub.ts');
+  const labels = { textAuthor: 'T', htmlAuthor: 'H', comicAuthor: 'C' };
+  const zipped = new File([await comic.generateAsync({ type: 'arraybuffer' })], 'tomo.zip', { type: 'application/zip' });
+  const fromZip = await importFileAsEpub(zipped, labels);
+  assert.equal(fromZip.name, 'テスト 3.epub');
+  const epubZip = new JSZip();
+  epubZip.file('mimetype', 'application/epub+zip');
+  epubZip.file('META-INF/container.xml', '<container/>');
+  const epubAsZip = new File([await epubZip.generateAsync({ type: 'arraybuffer' })], 'libro.zip', { type: 'application/zip' });
+  assert.equal(await importFileAsEpub(epubAsZip, labels), epubAsZip, 'an EPUB named .zip opens as an EPUB');
+
+  // Loose pictures: in the order of their names, other files left out, the book named after them.
+  const picture = (name, byte, type = 'image/jpeg') => new File([new Uint8Array([byte])], name, { type });
+  const loose = await importPicturesAsEpub(
+    [picture('Kanojo_v02_p10.jpg', 3), picture('Kanojo_v02_p2.jpg', 2), new File(['x'], 'notas.txt', { type: 'text/plain' }), picture('Kanojo_v02_p1.png', 1, 'image/png')],
+    { fallbackTitle: 'Cómic', author: 'C' },
+  );
+  assert.equal(loose.name, 'Kanojo_v02.epub');
+  const looseBook = await JSZip.loadAsync(await loose.arrayBuffer());
+  const loosePages = await Promise.all([0, 1, 2].map(async (index) => {
+    const image = (await looseBook.file(`OEBPS/p${index}.xhtml`).async('string')).match(/src="([^"]+)"/)[1];
+    return (await looseBook.file(`OEBPS/${image}`).async('uint8array'))[0];
+  }));
+  assert.deepEqual(loosePages, [1, 2, 3]);
+  assert.equal(await importPicturesAsEpub([new File(['x'], 'a.txt', { type: 'text/plain' })], { fallbackTitle: 'x', author: 'y' }), null);
+  // A gallery picture without an extension is named by its type.
+  const gallery = await importPicturesAsEpub([picture('IMG_0001', 7, 'image/webp')], { fallbackTitle: 'Cómic', author: 'C' });
+  assert.ok((await JSZip.loadAsync(await gallery.arrayBuffer())).file('OEBPS/images/p0.webp'));
+
+  assert.equal(titleOfPictures(['Mi cómic/001.jpg', 'Mi cómic/002.jpg'], 'x'), 'Mi cómic', "a folder's name");
+  assert.equal(titleOfPictures(['Naruto v01 - p001.jpg', 'Naruto v01 - p002.jpg'], 'x'), 'Naruto v01');
+  assert.equal(titleOfPictures(['001.jpg', '002.jpg'], 'Cómic'), 'Cómic', 'only numbers: the fallback');
+
   // What Tesseract returns, as Japanese is written.
   assert.equal(cleanOcrText('あ れ …財 布 を\n忘 れ ち ゃ っ た !'), 'あれ…財布を忘れちゃった！');
   assert.equal(cleanOcrText('、駅 前 の 店 街 。 |'), '駅前の店街。');
   assert.equal(cleanOcrText('おはよう ?\n\n今日は'), 'おはよう？\n今日は');
   assert.equal(cleanOcrText('BANG ! BOOM'), 'BANG ! BOOM', 'not Japanese: spaces stay');
 
-  console.log('PASS: comic book archives open as picture books, and OCR text reads as Japanese is written.');
+  console.log('PASS: comic book archives, ZIPs and loose pictures open as picture books, and OCR text reads as Japanese is written.');
 } finally {
   await server.close();
 }

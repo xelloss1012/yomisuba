@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { UploadCloud, Sparkles, FileText, Languages, Smartphone, Github, ShieldCheck, Library, ClipboardPaste, Globe, GraduationCap, ChevronRight } from 'lucide-react';
+import { UploadCloud, Sparkles, FileText, Languages, Smartphone, Github, ShieldCheck, Library, ClipboardPaste, Globe, GraduationCap, ChevronRight, Images, FolderOpen } from 'lucide-react';
 import { createSampleJapaneseEpub } from '../utils/sampleBook';
 import { RecentBook } from '../utils/recentBooks';
 import { GoogleDriveBook, GoogleDriveSession, ReaderBookBackup } from '../utils/googleDriveBackup';
@@ -14,7 +14,7 @@ import { bookKeyOf, collectStudyData, listStoredBooks } from '../utils/studyData
 import { readStudyProgress, reviewQueue } from '../utils/studyProgress';
 import { importUrlAsEpub, UrlImportError } from '../utils/urlImport';
 import { textToEpub } from '../utils/textToEpub';
-import { importFileAsEpub, isImportable } from '../utils/importFile';
+import { importFileAsEpub, importPicturesAsEpub, isImportable } from '../utils/importFile';
 import { UpdateNotice } from './UpdateNotice';
 import { UpdateCheckToggle } from './UpdateCheckToggle';
 import { UpdateCheckNow } from './UpdateCheckNow';
@@ -106,6 +106,8 @@ export const FileDropZone: React.FC<Props> = ({
     }
   }, [isStudyOpen, recentBooks]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const picturesInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const isNative = Capacitor.isNativePlatform();
   const [updateChecks, setUpdateChecks] = useState(isUpdateCheckEnabled);
 
@@ -117,6 +119,20 @@ export const FileDropZone: React.FC<Props> = ({
     }
     try {
       onFileLoaded(await importFileAsEpub(file, { textAuthor: t('import.textFileAuthor'), htmlAuthor: t('import.htmlFileAuthor'), comicAuthor: t('import.comicFileAuthor') }));
+    } catch (error) {
+      alert(t('import.failed', { message: error instanceof Error ? error.message : String(error) }));
+    }
+  };
+
+  /** The pages of a comic as loose pictures (several chosen at once, or a folder), opened as one book. */
+  const handlePicturesInput = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!files.length) return;
+    try {
+      const book = await importPicturesAsEpub(files, { fallbackTitle: t('import.imagesTitle'), author: t('import.comicFileAuthor') });
+      if (book) onFileLoaded(book);
+      else alert(t('import.noImages'));
     } catch (error) {
       alert(t('import.failed', { message: error instanceof Error ? error.message : String(error) }));
     }
@@ -254,9 +270,25 @@ export const FileDropZone: React.FC<Props> = ({
           <input
             ref={fileInput}
             type="file"
-            accept=".epub,.txt,.text,.html,.htm,.xhtml,.cbz,application/epub+zip,text/plain,text/html,application/xhtml+xml,application/vnd.comicbook+zip,application/x-cbz"
+            accept=".epub,.txt,.text,.html,.htm,.xhtml,.cbz,.zip,application/epub+zip,text/plain,text/html,application/xhtml+xml,application/vnd.comicbook+zip,application/x-cbz,application/zip"
             className="hidden"
             onChange={handleFileInput}
+          />
+          <input
+            ref={picturesInput}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(event) => { void handlePicturesInput(event); }}
+          />
+          {/* A whole folder: browsers on a computer can pick one; Android's picker cannot. */}
+          <input
+            ref={folderInput}
+            type="file"
+            className="hidden"
+            onChange={(event) => { void handlePicturesInput(event); }}
+            {...{ webkitdirectory: '', directory: '' }}
           />
           <button
             type="button"
@@ -295,6 +327,27 @@ export const FileDropZone: React.FC<Props> = ({
             <Globe className="h-4 w-4 shrink-0 text-indigo-500" />
             <span className="min-w-0">{t('import.urlButton')}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => picturesInput.current?.click()}
+            disabled={isLoading}
+            title={t('import.imagesHint')}
+            className={`flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-stone-100 px-3 py-2.5 text-xs font-semibold text-zinc-800 shadow-sm transition-all hover:bg-stone-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 ${isNative ? 'sm:col-span-2' : ''}`}
+          >
+            <Images className="h-4 w-4 shrink-0 text-indigo-500" />
+            <span className="min-w-0">{t('import.imagesButton')}</span>
+          </button>
+          {!isNative && (
+            <button
+              type="button"
+              onClick={() => folderInput.current?.click()}
+              disabled={isLoading}
+              className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-stone-100 px-3 py-2.5 text-xs font-semibold text-zinc-800 shadow-sm transition-all hover:bg-stone-200 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            >
+              <FolderOpen className="h-4 w-4 shrink-0 text-indigo-500" />
+              <span className="min-w-0">{t('import.folderButton')}</span>
+            </button>
+          )}
         </div>
         {recentBooks.length === 0 && (
           <button

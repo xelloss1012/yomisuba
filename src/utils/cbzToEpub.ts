@@ -1,8 +1,9 @@
 import JSZip from 'jszip';
 
 /**
- * A comic book archive (CBZ: a ZIP of page pictures) as an EPUB of picture pages, one page per picture,
- * so that the reader opens it as any other book.
+ * Pictures as a book: a comic book archive (CBZ, or a plain ZIP of page pictures) or loose pictures (a
+ * folder of them) become an EPUB of picture pages, one page per picture, so that the reader opens them as
+ * any other book.
  */
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -29,27 +30,38 @@ const comicInfoField = (xml: string, field: string): string => {
   return match ? match[1].trim() : '';
 };
 
-export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise<{ blob: Blob; title: string }> {
+/** A picture of a page: its name (which orders the pages) and its bytes. */
+export interface PagePicture {
+  name: string;
+  data: Uint8Array;
+}
+
+const extensionOf = (name: string) => name.split('.').pop()?.toLowerCase() || '';
+
+export const isPagePictureName = (name: string): boolean => Boolean(IMAGE_TYPES[extensionOf(name)]);
+
+/** Pages in the order of their names, numbers read as numbers (2 before 10). */
+export const sortPagePictures = <T extends { name: string }>(pages: T[]): T[] =>
+  [...pages].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+
+/** Whether a ZIP archive is an EPUB (which is a ZIP too) rather than a bundle of pictures. */
+export async function zipIsEpub(data: ArrayBuffer): Promise<boolean> {
   const archive = await JSZip.loadAsync(data);
-  // The pages in the order of their names, numbers read as numbers (2 before 10).
-  const pages = Object.values(archive.files)
-    .filter((entry) => !entry.dir && !/(^|\/)(__MACOSX|\.)/.test(entry.name))
-    .filter((entry) => IMAGE_TYPES[entry.name.split('.').pop()?.toLowerCase() || ''])
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-  if (!pages.length) throw new Error('The archive has no pictures.');
+  return Boolean(archive.file('META-INF/container.xml') || archive.file('mimetype'));
+}
 
-  const infoEntry = Object.values(archive.files).find((entry) => /(^|\/)comicinfo\.xml$/i.test(entry.name));
-  const info = infoEntry ? await infoEntry.async('string') : '';
-  const series = comicInfoField(info, 'Series');
-  const number = comicInfoField(info, 'Number');
-  const title = comicInfoField(info, 'Title')
-    || (series ? `${series}${number ? ` ${number}` : ''}` : '')
-    || options.fallbackTitle;
-  const author = comicInfoField(info, 'Writer') || comicInfoField(info, 'Penciller') || options.author;
-  // Manga reads from right to left unless the archive says otherwise.
-  const leftToRight = /^no$/i.test(comicInfoField(info, 'Manga'));
-  const language = comicInfoField(info, 'LanguageISO') || 'ja';
+interface BookDetails {
+  title: string;
+  author: string;
+  leftToRight?: boolean;
+  language?: string;
+}
 
+/** Pictures as an EPUB of picture pages, one per picture, in the order given. */
+export async function picturesToEpub(pages: PagePicture[], details: BookDetails): Promise<Blob> {
+  if (!pages.length) throw new Error('There are no pictures.');
+  const { title, author } = details;
+  const language = details.language || 'ja';
   const book = new JSZip();
   book.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
   book.file(
@@ -64,11 +76,11 @@ export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise
 
   const manifest: string[] = [];
   const spine: string[] = [];
-  for (const [index, entry] of pages.entries()) {
-    const extension = entry.name.split('.').pop()!.toLowerCase();
+  pages.forEach((page, index) => {
+    const extension = extensionOf(page.name);
     const image = `images/p${index}.${extension}`;
     // Pictures are already compressed: stored as they are.
-    book.file(`OEBPS/${image}`, await entry.async('uint8array'), { compression: 'STORE' });
+    book.file(`OEBPS/${image}`, page.data, { compression: 'STORE' });
     book.file(
       `OEBPS/p${index}.xhtml`,
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -81,7 +93,7 @@ export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise
     manifest.push(`    <item id="img${index}" href="${image}" media-type="${IMAGE_TYPES[extension]}"${index === 0 ? ' properties="cover-image"' : ''}/>`);
     manifest.push(`    <item id="p${index}" href="p${index}.xhtml" media-type="application/xhtml+xml"/>`);
     spine.push(`    <itemref idref="p${index}"/>`);
-  }
+  });
 
   book.file(
     'OEBPS/nav.xhtml',
@@ -97,7 +109,7 @@ export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise
     `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="bookid">urn:yomisuba:cbz:${escapeXml(title)}</dc:identifier>
+    <dc:identifier id="bookid">urn:yomisuba:pictures:${escapeXml(title)}</dc:identifier>
     <dc:title>${escapeXml(title)}</dc:title>
     <dc:creator>${escapeXml(author)}</dc:creator>
     <dc:language>${escapeXml(language)}</dc:language>
@@ -107,12 +119,54 @@ export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise
     <item id="toc" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 ${manifest.join('\n')}
   </manifest>
-  <spine page-progression-direction="${leftToRight ? 'ltr' : 'rtl'}">
+  <spine page-progression-direction="${details.leftToRight ? 'ltr' : 'rtl'}">
 ${spine.join('\n')}
   </spine>
 </package>`,
   );
 
-  const blob = await book.generateAsync({ type: 'blob', mimeType: 'application/epub+zip' });
+  return book.generateAsync({ type: 'blob', mimeType: 'application/epub+zip' });
+}
+
+/** A comic book archive (CBZ, or a plain ZIP of pictures) as an EPUB of picture pages. */
+export async function cbzToEpub(data: ArrayBuffer, options: CbzOptions): Promise<{ blob: Blob; title: string }> {
+  const archive = await JSZip.loadAsync(data);
+  const entries = sortPagePictures(Object.values(archive.files)
+    .filter((entry) => !entry.dir && !/(^|\/)(__MACOSX|\.)/.test(entry.name))
+    .filter((entry) => isPagePictureName(entry.name)));
+  if (!entries.length) throw new Error('The archive has no pictures.');
+
+  const infoEntry = Object.values(archive.files).find((entry) => /(^|\/)comicinfo\.xml$/i.test(entry.name));
+  const info = infoEntry ? await infoEntry.async('string') : '';
+  const series = comicInfoField(info, 'Series');
+  const number = comicInfoField(info, 'Number');
+  const title = comicInfoField(info, 'Title')
+    || (series ? `${series}${number ? ` ${number}` : ''}` : '')
+    || options.fallbackTitle;
+  const author = comicInfoField(info, 'Writer') || comicInfoField(info, 'Penciller') || options.author;
+  const pages = await Promise.all(entries.map(async (entry) => ({ name: entry.name, data: await entry.async('uint8array') })));
+  const blob = await picturesToEpub(pages, {
+    title,
+    author,
+    // Manga reads from right to left unless the archive says otherwise.
+    leftToRight: /^no$/i.test(comicInfoField(info, 'Manga')),
+    language: comicInfoField(info, 'LanguageISO') || 'ja',
+  });
   return { blob, title };
 }
+
+/**
+ * The title of a set of loose pictures: their folder's name when the browser gives it (a chosen folder),
+ * otherwise what their names share before the page numbers ("Naruto_v01_p001.jpg" … → "Naruto_v01").
+ */
+export const titleOfPictures = (names: string[], fallback: string): string => {
+  const folder = names.find((name) => name.includes('/'))?.split('/').slice(-2, -1)[0];
+  if (folder) return folder;
+  const stems = names.map((name) => name.replace(/\.[^.]+$/, ''));
+  let shared = stems[0] || '';
+  for (const stem of stems.slice(1)) {
+    while (shared && !stem.startsWith(shared)) shared = shared.slice(0, -1);
+  }
+  shared = shared.replace(/[\s_\-.(（[［]*[pP]?\d*$/, '').replace(/[\s_\-.]+$/, '');
+  return shared || fallback;
+};

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Languages, Loader2, MessageSquareText, Pencil, RotateCw, X } from 'lucide-react';
+import { Check, Languages, Loader2, MessageSquareText, Pencil, RotateCw, Sparkles, X } from 'lucide-react';
 import { useT } from '../i18n/LanguageContext';
 import { splitIntoWords, TextPiece } from '../utils/textWords';
 import { getPageWordCategory, PageWordCategory } from './PageGlossaryModal';
@@ -15,6 +15,10 @@ interface Props {
   error: string;
   /** What shows while the text is being read (who reads it). */
   readingMessage: string;
+  /** Who read the text shown ("Read with OCR"). */
+  readBy: string;
+  /** Reading the same cut with the other reader (OCR or AI), when there is one. */
+  alternative?: { label: string; onUse: () => void };
   onChangeText: (text: string) => void;
   /** A word, or the whole text, to look up and translate. */
   onLookup: (text: string) => void;
@@ -41,6 +45,8 @@ export const BubbleTextPanel: React.FC<Props> = ({
   text,
   error,
   readingMessage,
+  readBy,
+  alternative,
   onChangeText,
   onLookup,
   onRetry,
@@ -121,14 +127,26 @@ export const BubbleTextPanel: React.FC<Props> = ({
           {status === 'error' && (
             <div className="flex flex-col items-center gap-3 py-2 text-center">
               <p className="text-sm text-rose-700 dark:text-rose-300">{error}</p>
-              <button
-                type="button"
-                onClick={onRetry}
-                className="flex items-center gap-2 rounded-xl border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                <RotateCw className="h-4 w-4" />
-                {t('bubble.retry')}
-              </button>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="flex items-center gap-2 rounded-xl border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                >
+                  <RotateCw className="h-4 w-4" />
+                  {t('bubble.retry')}
+                </button>
+                {alternative && (
+                  <button
+                    type="button"
+                    onClick={alternative.onUse}
+                    className="flex items-center gap-2 rounded-xl border border-indigo-300 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    {alternative.label}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -163,6 +181,21 @@ export const BubbleTextPanel: React.FC<Props> = ({
               )}
               {!editing && pieces.length > 0 && (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('bubble.wordsHint')}</p>
+              )}
+              {(readBy || alternative) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>{readBy}</span>
+                  {alternative && (
+                    <button
+                      type="button"
+                      onClick={alternative.onUse}
+                      className="flex items-center gap-1.5 rounded-full border border-indigo-300 px-3 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:text-indigo-300 dark:hover:bg-indigo-950/40"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {alternative.label}
+                    </button>
+                  )}
+                </div>
               )}
             </>
           )}
