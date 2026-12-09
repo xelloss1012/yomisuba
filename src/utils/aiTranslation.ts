@@ -221,6 +221,15 @@ async function parseResponse(response: Response): Promise<string> {
   ).trim();
 }
 
+/** A picture sent along with the prompt, for the providers that can see. */
+export interface AiImage {
+  mimeType: string;
+  base64: string;
+}
+
+/** The providers whose models read pictures. DeepSeek's chat model does not. */
+export const AI_VISION_PROVIDERS: AiProvider[] = ['gemini', 'openai', 'openrouter'];
+
 async function generateWithAi(
   provider: AiProvider,
   apiKey: string,
@@ -228,8 +237,18 @@ async function generateWithAi(
   systemMessage: string,
   maxOutputTokens: number,
   openRouterModel = DEFAULT_OPENROUTER_MODEL,
+  image?: AiImage,
 ): Promise<string> {
   let response: Response | undefined;
+  const geminiBody = JSON.stringify({
+    contents: [{
+      parts: [
+        { text: prompt },
+        ...(image ? [{ inline_data: { mime_type: image.mimeType, data: image.base64 } }] : []),
+      ],
+    }],
+    generationConfig: { temperature: 0.2, maxOutputTokens },
+  });
 
   if (provider === 'gemini') {
     let models = await getGeminiTranslationModels(apiKey);
@@ -241,10 +260,7 @@ async function generateWithAi(
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.2, maxOutputTokens },
-          }),
+          body: geminiBody,
         },
       );
 
@@ -275,10 +291,7 @@ async function generateWithAi(
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { temperature: 0.2, maxOutputTokens },
-            }),
+            body: geminiBody,
           },
         );
         if (response.ok) {
@@ -316,7 +329,15 @@ async function generateWithAi(
               : 'gpt-4o-mini',
           messages: [
             { role: 'system', content: systemMessage },
-            { role: 'user', content: prompt },
+            {
+              role: 'user',
+              content: image
+                ? [
+                  { type: 'text', text: prompt },
+                  { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
+                ]
+                : prompt,
+            },
           ],
           temperature: 0.2,
           max_tokens: maxOutputTokens,
@@ -350,6 +371,38 @@ export async function translateWithAi(
     1024,
     openRouterModel,
   );
+}
+
+const NO_TEXT_ANSWER = 'NONE';
+
+/**
+ * The Japanese text in a picture (a speech bubble, a caption, a sign), as it is written: no translation,
+ * no readings. An empty string when the picture has none.
+ */
+export async function readImageTextWithAi(
+  provider: AiProvider,
+  apiKey: string,
+  image: AiImage,
+  openRouterModel: string | undefined,
+): Promise<string> {
+  const prompt = [
+    'Transcribe the Japanese text in this image. It is cut from a page of a manga or an illustrated book: usually a speech bubble or a caption.',
+    'Return only the text exactly as written, with no translation, no explanation, no quotation marks and no markdown.',
+    'Vertical text is read from top to bottom, and its columns from right to left.',
+    'Join the lines of one bubble into one line, without spaces. Put the text of each separate bubble on its own line.',
+    'Leave out furigana, the small readings printed beside kanji.',
+    `If there is no Japanese text, return exactly: ${NO_TEXT_ANSWER}`,
+  ].join('\n');
+  const result = await generateWithAi(
+    provider,
+    apiKey,
+    prompt,
+    'You transcribe Japanese text from images exactly, character by character.',
+    1024,
+    openRouterModel,
+    image,
+  );
+  return result.trim() === NO_TEXT_ANSWER ? '' : result.trim();
 }
 
 export async function explainWithAi(

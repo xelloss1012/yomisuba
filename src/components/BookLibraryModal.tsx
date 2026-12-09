@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createSampleJapaneseEpub } from '../utils/sampleBook';
+import { createSampleMangaEpub } from '../utils/sampleManga';
 import { BookOpen, Download, ExternalLink, Loader2, RefreshCw, Search, X } from 'lucide-react';
 import { useLanguage, useT } from '../i18n/LanguageContext';
 import { RecentBook } from '../utils/recentBooks';
@@ -399,6 +400,18 @@ export const BookLibraryModal: React.FC<Props> = ({
               className="font-semibold text-indigo-600 hover:underline disabled:opacity-50 dark:text-indigo-400"
             >
               {t('library.sampleLink')}
+            </button>
+            <button
+              type="button"
+              disabled={isLoading || downloading !== null}
+              onClick={async () => {
+                const sample = await createSampleMangaEpub();
+                onClose();
+                onFileLoaded(sample);
+              }}
+              className="mt-1 block font-semibold text-indigo-600 hover:underline disabled:opacity-50 dark:text-indigo-400"
+            >
+              {t('library.sampleMangaLink')}
             </button>
           </div>
         </footer>

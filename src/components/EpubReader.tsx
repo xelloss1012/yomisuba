@@ -28,7 +28,11 @@ import {
   RotateCcw,
   Bookmark,
   BookmarkCheck,
+  MessageSquareText,
 } from 'lucide-react';
+import { AI_PROVIDER_LABELS, AI_VISION_PROVIDERS, DEFAULT_OPENROUTER_MODEL, readImageTextWithAi, resolveOpenRouterModel } from '../utils/aiTranslation';
+import { cropPageRegion, CroppedRegion, FrameRect, normalizeReadText, pageShowsImage } from '../utils/imageText';
+import { BubbleReadStatus, BubbleTextPanel } from './BubbleTextPanel';
 import {
   applyTextAnnotations,
   captureTextAnnotation,
@@ -397,6 +401,14 @@ export const EpubReader: React.FC<Props> = ({
   const [isTranslateOpen, setIsTranslateOpen] = useState(false);
   const [isTranslationHistoryOpen, setIsTranslationHistoryOpen] = useState(false);
   const [aiTranslationProvider, setAiTranslationProvider] = useState<AiProvider | undefined>();
+  // Reading the text of a picture: whether the page shows one, the outline being drawn around a speech
+  // bubble, and what was read from it.
+  const [pageHasImage, setPageHasImage] = useState(false);
+  const [isBubbleMode, setIsBubbleMode] = useState(false);
+  const [bubbleOutline, setBubbleOutline] = useState<Array<{ x: number; y: number }> | null>(null);
+  const [bubbleRead, setBubbleRead] = useState<{ image: string | null; status: BubbleReadStatus; text: string; error: string } | null>(null);
+  const bubbleCropRef = useRef<CroppedRegion | null>(null);
+  const bubbleRequestRef = useRef(0);
   const [imageViewerSrc, setImageViewerSrc] = useState<string | null>(null);
   const [imageViewerScale, setImageViewerScale] = useState(1);
   const [imageViewerOffset, setImageViewerOffset] = useState({ x: 0, y: 0 });
@@ -3896,6 +3908,141 @@ export const EpubReader: React.FC<Props> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [bookGlossaryScope, imageViewerSrc, isBookmarksOpen, isPageGlossaryOpen, isRtl, isSearchOpen, isSettingsOpen, isTocOpen, isTranslateOpen, isTranslationHistoryOpen, handleNextPage, handlePrevPage, onCloseBook, openSearch]);
 
+  // ── Reading the text of a picture (a speech bubble) with an AI that sees ──
+  const visionProvider = useMemo(
+    () => configuredAiProviders.find((provider) => AI_VISION_PROVIDERS.includes(provider)),
+    [configuredAiProviders],
+  );
+
+  // The button shows only on pages that show a picture.
+  useEffect(() => {
+    if (isLoadingChapter) {
+      setPageHasImage(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const iframe = iframeRef.current;
+      const doc = iframe?.contentDocument;
+      setPageHasImage(Boolean(iframe && doc && pageShowsImage(doc, iframe.clientWidth, iframe.clientHeight)));
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [currentPage, currentSpineIndex, isLoadingChapter]);
+
+  const readBubbleCrop = useCallback(async (crop: CroppedRegion) => {
+    const provider = visionProvider;
+    const apiKey = provider ? settings.aiApiKeys[provider]?.trim() : undefined;
+    if (!provider || !apiKey) return;
+    const request = bubbleRequestRef.current + 1;
+    bubbleRequestRef.current = request;
+    setBubbleRead({ image: crop.dataUrl, status: 'reading', text: '', error: '' });
+    try {
+      const model = provider === 'openrouter'
+        ? await resolveOpenRouterModel(settings.openRouterModel?.trim() || DEFAULT_OPENROUTER_MODEL)
+        : undefined;
+      const text = normalizeReadText(await readImageTextWithAi(provider, apiKey, crop, model));
+      if (request !== bubbleRequestRef.current) return;
+      setBubbleRead(text
+        ? { image: crop.dataUrl, status: 'ready', text, error: '' }
+        : { image: crop.dataUrl, status: 'error', text: '', error: t('bubble.noText') });
+    } catch (error) {
+      if (request !== bubbleRequestRef.current) return;
+      setBubbleRead({
+        image: crop.dataUrl,
+        status: 'error',
+        text: '',
+        error: t('bubble.error', { message: error instanceof Error ? error.message : String(error) }),
+      });
+    }
+  }, [settings.aiApiKeys, settings.openRouterModel, t, visionProvider]);
+
+  const startBubbleMode = useCallback(() => {
+    if (!visionProvider) {
+      showWordAnalysisError(t('bubble.needsKey'));
+      return;
+    }
+    setBubbleOutline(null);
+    setIsBubbleMode(true);
+  }, [showWordAnalysisError, t, visionProvider]);
+
+  const cancelBubbleMode = useCallback(() => {
+    setIsBubbleMode(false);
+    setBubbleOutline(null);
+  }, []);
+
+  /** The outline drawn around a bubble: the box around it, cut from the page's picture and read. */
+  const finishBubbleOutline = useCallback(async (outline: Array<{ x: number; y: number }>) => {
+    const xs = outline.map((point) => point.x);
+    const ys = outline.map((point) => point.y);
+    const left = Math.min(...xs);
+    const top = Math.min(...ys);
+    const width = Math.max(...xs) - left;
+    const height = Math.max(...ys) - top;
+    // A tap, not an outline: keep waiting for one.
+    if (width < 16 && height < 16) {
+      setBubbleOutline(null);
+      return;
+    }
+    setIsBubbleMode(false);
+    setBubbleOutline(null);
+    const iframe = iframeRef.current;
+    const doc = iframe?.contentDocument;
+    if (!iframe || !doc) return;
+    // From the screen to the page's own frame, whatever zoom shows it.
+    const frame = iframe.getBoundingClientRect();
+    const scaleX = frame.width / (iframe.offsetWidth || frame.width);
+    const scaleY = frame.height / (iframe.offsetHeight || frame.height);
+    const margin = 4;
+    const region: FrameRect = {
+      left: (left - frame.left) / scaleX - margin,
+      top: (top - frame.top) / scaleY - margin,
+      width: width / scaleX + margin * 2,
+      height: height / scaleY + margin * 2,
+    };
+    bubbleCropRef.current = null;
+    setBubbleRead({ image: null, status: 'reading', text: '', error: '' });
+    let crop: CroppedRegion | null = null;
+    try {
+      crop = await cropPageRegion(doc, region, iframe.clientWidth, iframe.clientHeight);
+    } catch (error) {
+      setBubbleRead({
+        image: null,
+        status: 'error',
+        text: '',
+        error: t('bubble.error', { message: error instanceof Error ? error.message : String(error) }),
+      });
+      return;
+    }
+    if (!crop) {
+      setBubbleRead({ image: null, status: 'error', text: '', error: t('bubble.noImage') });
+      return;
+    }
+    bubbleCropRef.current = crop;
+    await readBubbleCrop(crop);
+  }, [readBubbleCrop, t]);
+
+  const retryBubble = useCallback(() => {
+    if (bubbleCropRef.current) void readBubbleCrop(bubbleCropRef.current);
+    else startBubbleMode();
+  }, [readBubbleCrop, startBubbleMode]);
+
+  const closeBubblePanel = useCallback(() => {
+    bubbleRequestRef.current += 1;
+    setBubbleRead(null);
+    selectedTextRef.current = '';
+    setSelectedText('');
+  }, []);
+
+  /** A word of the bubble, or all its text, looked up in the dictionary and translated, as a selection is. */
+  const lookUpBubbleText = useCallback((text: string) => {
+    if (!text.trim()) return;
+    selectedTextRef.current = text;
+    setSelectedText(text);
+    setSelectionPos(null);
+    setFrequentSearchToken((token) => token + 1);
+    setAiTranslationProvider(undefined);
+    setIsTranslateOpen(true);
+  }, []);
+
   // The back gesture closes what is on top, one thing at a time: the layer opened last (a definition opened
   // from the vocabulary closes before the vocabulary), then the selection menu, and only with nothing open
   // does it leave the book. Closing a panel by mistake of the gesture must not send the reader home.
@@ -3910,9 +4057,12 @@ export const EpubReader: React.FC<Props> = ({
     { id: 'bookmarks', open: isBookmarksOpen, close: () => setIsBookmarksOpen(false) },
     { id: 'toc', open: isTocOpen, close: () => setIsTocOpen(false) },
     { id: 'settings', open: isSettingsOpen, close: () => setIsSettingsOpen(false) },
+    { id: 'bubbleMode', open: isBubbleMode, close: cancelBubbleMode },
+    { id: 'bubble', open: bubbleRead !== null, close: closeBubblePanel },
     {
       id: 'selection',
-      open: selectedText.trim().length > 0,
+      // Only a selection with its menu on screen: a word looked up from a picture's text has none.
+      open: selectedText.trim().length > 0 && selectionPos !== null,
       close: () => {
         iframeRef.current?.contentWindow?.getSelection()?.removeAllRanges();
         selectedTextRef.current = '';
@@ -4506,7 +4656,7 @@ export const EpubReader: React.FC<Props> = ({
       {/* Menu toggle & Sync badge in bottom-left when UI is hidden (!showUi), hidden when UI appears */}
       <div 
         className={`fixed z-[999] flex items-center gap-2 bottom-[max(env(safe-area-inset-bottom,8px),8px)] left-3 transition-opacity pointer-events-auto ${
-          showUi ? 'pointer-events-none opacity-0' : 'opacity-100'
+          showUi || isBubbleMode || bubbleRead !== null ? 'pointer-events-none opacity-0' : 'opacity-100'
         }`}
         onClick={(e) => { e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); }}
         onTouchStart={(e) => { e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); }}
@@ -4596,6 +4746,72 @@ export const EpubReader: React.FC<Props> = ({
             ? <BookmarkCheck className="h-4 w-4" />
             : <Bookmark className="h-4 w-4" />}
         </button>
+      )}
+
+      {!showUi && pageHasImage && !isBubbleMode && (
+        <button
+          type="button"
+          onClick={startBubbleMode}
+          className="tap-area fixed z-[55] flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600/80 text-white backdrop-blur-sm transition-colors hover:bg-indigo-600"
+          style={{
+            bottom: 'calc(max(env(safe-area-inset-bottom, 4px), 4px) + 40px)',
+            right: 'max(env(safe-area-inset-right, 4px), 4px)',
+          }}
+          title={t('bubble.button')}
+          aria-label={t('bubble.button')}
+        >
+          <MessageSquareText className="h-4 w-4" />
+        </button>
+      )}
+
+      {isBubbleMode && (
+        <div
+          className="fixed inset-0 z-[70] cursor-crosshair"
+          style={{ touchAction: 'none' }}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setBubbleOutline([{ x: event.clientX, y: event.clientY }]);
+          }}
+          onPointerMove={(event) => {
+            const point = { x: event.clientX, y: event.clientY };
+            setBubbleOutline((outline) => (outline ? [...outline, point] : outline));
+          }}
+          onPointerUp={() => {
+            if (bubbleOutline) void finishBubbleOutline(bubbleOutline);
+          }}
+          onPointerCancel={() => setBubbleOutline(null)}
+        >
+          <div className="pointer-events-none absolute inset-0 bg-black/10" />
+          {bubbleOutline && bubbleOutline.length > 1 && (
+            <svg className="pointer-events-none absolute inset-0 h-full w-full">
+              <polyline
+                points={bubbleOutline.map((point) => `${point.x},${point.y}`).join(' ')}
+                fill="rgba(99, 102, 241, 0.12)"
+                stroke="rgb(79, 70, 229)"
+                strokeWidth={3}
+                strokeDasharray="8 6"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            </svg>
+          )}
+          <div className="pointer-events-none absolute inset-x-0 top-[calc(env(safe-area-inset-top,0px)+12px)] flex justify-center px-4">
+            <div className="rounded-full bg-zinc-900/85 px-4 py-2 text-center text-xs font-medium text-white shadow-lg">
+              {t('bubble.hint')}
+            </div>
+          </div>
+          <div className="absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom,0px)+16px)] flex justify-center">
+            <button
+              type="button"
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerUp={(event) => event.stopPropagation()}
+              onClick={cancelBubbleMode}
+              className="rounded-full bg-white/95 px-5 py-2 text-sm font-semibold text-zinc-800 shadow-lg dark:bg-zinc-800 dark:text-zinc-100"
+            >
+              {t('bubble.cancel')}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Keep the viewport fixed so showing the controls never changes pagination. It stays clear of the
@@ -4719,6 +4935,19 @@ export const EpubReader: React.FC<Props> = ({
           setAiTranslationProvider(provider);
           setIsTranslateOpen(true);
         }}
+      />
+
+      <BubbleTextPanel
+        isOpen={bubbleRead !== null}
+        image={bubbleRead?.image ?? null}
+        status={bubbleRead?.status ?? 'reading'}
+        text={bubbleRead?.text ?? ''}
+        error={bubbleRead?.error ?? ''}
+        providerLabel={visionProvider ? AI_PROVIDER_LABELS[visionProvider] : ''}
+        onChangeText={(text) => setBubbleRead((current) => (current ? { ...current, text } : current))}
+        onLookup={lookUpBubbleText}
+        onRetry={retryBubble}
+        onClose={closeBubblePanel}
       />
 
       <TranslationModal

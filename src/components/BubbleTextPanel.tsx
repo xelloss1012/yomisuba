@@ -1,0 +1,194 @@
+import React, { useEffect, useState } from 'react';
+import { Check, Languages, Loader2, MessageSquareText, Pencil, RotateCw, X } from 'lucide-react';
+import { useT } from '../i18n/LanguageContext';
+import { splitIntoWords, TextPiece } from '../utils/textWords';
+import { getPageWordCategory, PageWordCategory } from './PageGlossaryModal';
+
+export type BubbleReadStatus = 'reading' | 'ready' | 'error';
+
+interface Props {
+  isOpen: boolean;
+  /** The cut of the picture that was read. */
+  image: string | null;
+  status: BubbleReadStatus;
+  text: string;
+  error: string;
+  providerLabel: string;
+  onChangeText: (text: string) => void;
+  /** A word, or the whole text, to look up and translate. */
+  onLookup: (text: string) => void;
+  onRetry: () => void;
+  onClose: () => void;
+}
+
+const wordClasses: Record<PageWordCategory, string> = {
+  noun: 'bg-sky-100 text-sky-950 dark:bg-sky-900/50 dark:text-sky-100',
+  verb: 'bg-amber-100 text-amber-950 dark:bg-amber-900/50 dark:text-amber-100',
+  adjective: 'bg-emerald-100 text-emerald-950 dark:bg-emerald-900/50 dark:text-emerald-100',
+  particle: 'bg-violet-100 text-violet-950 dark:bg-violet-900/50 dark:text-violet-100',
+  other: 'bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100',
+};
+
+/**
+ * The text read from a speech bubble: the cut of the picture, the text (which can be corrected, since a
+ * reading from a picture may be wrong) and its words, each one looked up with a tap.
+ */
+export const BubbleTextPanel: React.FC<Props> = ({
+  isOpen,
+  image,
+  status,
+  text,
+  error,
+  providerLabel,
+  onChangeText,
+  onLookup,
+  onRetry,
+  onClose,
+}) => {
+  const t = useT();
+  const [editing, setEditing] = useState(false);
+  const [pieces, setPieces] = useState<TextPiece[]>([]);
+
+  useEffect(() => {
+    if (!isOpen) setEditing(false);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (status !== 'ready' || !text.trim()) {
+      setPieces([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      splitIntoWords(text)
+        .then((result) => { if (!cancelled) setPieces(result); })
+        .catch(() => { if (!cancelled) setPieces([{ text }]); });
+    }, editing ? 400 : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [editing, status, text]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/45 backdrop-blur-sm sm:items-center"
+      onClick={onClose}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bubble-text-title"
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 sm:rounded-2xl"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+          <div className="flex min-w-0 items-center gap-2">
+            <MessageSquareText className="h-5 w-5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            <h2 id="bubble-text-title" className="truncate text-base font-semibold text-zinc-900 dark:text-zinc-100">
+              {t('bubble.title')}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="tap-area rounded-full p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            aria-label={t('nav.close')}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </header>
+
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+          {image && (
+            <img
+              src={image}
+              alt=""
+              className="mx-auto max-h-48 max-w-full rounded-lg border border-zinc-200 object-contain dark:border-zinc-700"
+            />
+          )}
+
+          {status === 'reading' && (
+            <div className="flex items-center justify-center gap-2 py-4 text-sm text-zinc-600 dark:text-zinc-300">
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
+              <span>{t('bubble.reading', { provider: providerLabel })}</span>
+            </div>
+          )}
+
+          {status === 'error' && (
+            <div className="flex flex-col items-center gap-3 py-2 text-center">
+              <p className="text-sm text-rose-700 dark:text-rose-300">{error}</p>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="flex items-center gap-2 rounded-xl border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                <RotateCw className="h-4 w-4" />
+                {t('bubble.retry')}
+              </button>
+            </div>
+          )}
+
+          {status === 'ready' && (
+            <>
+              {editing ? (
+                <textarea
+                  value={text}
+                  onChange={(event) => onChangeText(event.target.value)}
+                  rows={3}
+                  lang="ja"
+                  className="w-full resize-y rounded-xl border border-zinc-300 bg-white p-3 text-lg leading-relaxed text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              ) : (
+                <div lang="ja" className="flex flex-wrap items-baseline gap-y-1.5 text-xl leading-relaxed text-zinc-900 dark:text-zinc-100">
+                  {pieces.length === 0 && <span>{text}</span>}
+                  {pieces.map((piece, index) => (piece.token ? (
+                    <button
+                      key={index}
+                      type="button"
+                      onClick={() => onLookup(piece.text)}
+                      className={`mx-px rounded px-1 transition-opacity hover:opacity-80 ${wordClasses[getPageWordCategory(piece.token)]}`}
+                    >
+                      {piece.text}
+                    </button>
+                  ) : (
+                    piece.text.includes('\n')
+                      ? <span key={index} className="basis-full" />
+                      : <span key={index}>{piece.text}</span>
+                  )))}
+                </div>
+              )}
+              {!editing && pieces.length > 0 && (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('bubble.wordsHint')}</p>
+              )}
+            </>
+          )}
+        </div>
+
+        {status === 'ready' && (
+          <footer className="flex gap-2 border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
+            <button
+              type="button"
+              onClick={() => setEditing((value) => !value)}
+              className="flex min-h-10 items-center justify-center gap-2 rounded-xl border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              {editing ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
+              {editing ? t('bubble.done') : t('bubble.edit')}
+            </button>
+            <button
+              type="button"
+              onClick={() => onLookup(text.trim())}
+              disabled={!text.trim()}
+              className="flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            >
+              <Languages className="h-4 w-4" />
+              {t('bubble.translate')}
+            </button>
+          </footer>
+        )}
+      </section>
+    </div>
+  );
+};
