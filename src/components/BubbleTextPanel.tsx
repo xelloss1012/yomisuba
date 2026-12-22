@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Languages, Loader2, MessageSquareText, Pencil, RotateCw, Sparkles, X } from 'lucide-react';
+import { BookMarked, Check, Languages, Loader2, MessageSquareText, Pencil, RotateCw, Sparkles, X } from 'lucide-react';
 import { useT } from '../i18n/LanguageContext';
 import { splitIntoWords, TextPiece } from '../utils/textWords';
 import { getPageWordCategory, PageWordCategory } from './PageGlossaryModal';
@@ -19,6 +19,8 @@ interface Props {
   readBy: string;
   /** Reading the same cut with the other reader (OCR or AI), when there is one. */
   alternative?: { label: string; onUse: () => void };
+  /** Where what is looked up is kept, when the person names it (a capture from another app). */
+  savedIn?: { title: string; titles: string[]; onChange: (title: string) => void };
   onChangeText: (text: string) => void;
   /** A word, or the whole text, to look up and translate. */
   onLookup: (text: string) => void;
@@ -47,6 +49,7 @@ export const BubbleTextPanel: React.FC<Props> = ({
   readingMessage,
   readBy,
   alternative,
+  savedIn,
   onChangeText,
   onLookup,
   onRetry,
@@ -54,6 +57,7 @@ export const BubbleTextPanel: React.FC<Props> = ({
 }) => {
   const t = useT();
   const [editing, setEditing] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
   const [pieces, setPieces] = useState<TextPiece[]>([]);
 
   useEffect(() => {
@@ -109,6 +113,46 @@ export const BubbleTextPanel: React.FC<Props> = ({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+          {savedIn && (renaming === null ? (
+            <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+              <BookMarked className="h-4 w-4 shrink-0 text-indigo-500" />
+              <span className="min-w-0 flex-1 truncate">{t('capture.savedIn', { title: savedIn.title })}</span>
+              <button
+                type="button"
+                onClick={() => setRenaming(savedIn.title)}
+                className="shrink-0 rounded-full border border-zinc-300 px-2.5 py-1 font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              >
+                {t('capture.change')}
+              </button>
+            </div>
+          ) : (
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                savedIn.onChange(renaming);
+                setRenaming(null);
+              }}
+            >
+              <input
+                autoFocus
+                value={renaming}
+                onChange={(event) => setRenaming(event.target.value)}
+                list="capture-titles"
+                placeholder={t('capture.titlePlaceholder')}
+                className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              />
+              <datalist id="capture-titles">
+                {savedIn.titles.map((title) => <option key={title} value={title} />)}
+              </datalist>
+              <button
+                type="submit"
+                className="shrink-0 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                {t('bubble.done')}
+              </button>
+            </form>
+          ))}
           {image && (
             <img
               src={image}

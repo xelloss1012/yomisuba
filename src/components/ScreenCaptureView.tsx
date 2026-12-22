@@ -6,7 +6,7 @@ import { AI_PROVIDER_LABELS } from '../utils/aiTranslation';
 import { imageTextReaderOf, readCropText, visionProviderOf } from '../utils/cropReading';
 import { recordFrequentQuery, readFrequentQueries } from '../utils/frequentQueries';
 import { ScreenCapture, setCaptureViewOpen } from '../utils/screenReader';
-import { bookKeyOf } from '../utils/studyData';
+import { captureBookKey, captureTitles, currentCaptureTitle, setCaptureTitle } from '../utils/captureCollections';
 import {
   DictionaryHistoryData,
   readTranslationHistory,
@@ -22,12 +22,6 @@ import {
 } from '../utils/translationFavorites';
 import { BubbleReadStatus, BubbleTextPanel } from './BubbleTextPanel';
 import { TranslationModal } from './TranslationModal';
-
-/**
- * What is read from other apps is kept as a book of its own: its words looked up, its favorites and its
- * history show in "Vocabulary and notes" with the books'. The key stays the same in every language.
- */
-export const CAPTURES_BOOK_KEY = bookKeyOf('Capturas de pantalla', 'Yomisuba');
 
 interface Props {
   capture: ScreenCapture;
@@ -54,13 +48,27 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
   const [lookup, setLookup] = useState<string | null>(null);
   const [searchToken, setSearchToken] = useState(0);
 
-  const historyKey = `${CAPTURES_BOOK_KEY}_translation_history`;
-  const favoritesKey = `${CAPTURES_BOOK_KEY}_translation_favorites`;
-  const frequentKey = `${CAPTURES_BOOK_KEY}_frequent_queries`;
+  // What is looked up is kept under the title the person gives (the book they read in the other app).
+  const [title, setTitle] = useState(currentCaptureTitle);
+  const bookKey = captureBookKey(title);
+  const historyKey = `${bookKey}_translation_history`;
+  const favoritesKey = `${bookKey}_translation_favorites`;
+  const frequentKey = `${bookKey}_frequent_queries`;
   const history = useRef(readTranslationHistory(historyKey));
   const frequent = useRef(readFrequentQueries(frequentKey));
   const [favorites, setFavorites] = useState<TranslationFavorite[]>(() => readTranslationFavorites(favoritesKey));
   const favoritesRef = useRef(favorites);
+  // Another title: its own history, searches and favorites.
+  const loadedKey = useRef(bookKey);
+  useEffect(() => {
+    if (loadedKey.current === bookKey) return;
+    loadedKey.current = bookKey;
+    history.current = readTranslationHistory(historyKey);
+    frequent.current = readFrequentQueries(frequentKey);
+    const stored = readTranslationFavorites(favoritesKey);
+    favoritesRef.current = stored;
+    setFavorites(stored);
+  }, [bookKey, favoritesKey, frequentKey, historyKey]);
 
   const read = useCallback(async (reader: ImageTextReader) => {
     const id = request.current + 1;
@@ -185,6 +193,7 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
         alternative={other && reading.status !== 'reading'
           ? { label: t('bubble.tryWith', { reader: readerName(other) }), onUse: () => { void read(other); } }
           : undefined}
+        savedIn={{ title, titles: captureTitles(), onChange: (next) => setTitle(setCaptureTitle(next)) }}
         onChangeText={(text) => setReading((current) => ({ ...current, text }))}
         onLookup={lookUp}
         onRetry={() => { results.current = {}; void read(reading.reader); }}
