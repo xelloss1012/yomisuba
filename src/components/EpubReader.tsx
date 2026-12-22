@@ -30,10 +30,11 @@ import {
   BookmarkCheck,
   MessageSquareText,
 } from 'lucide-react';
-import { AI_PROVIDER_LABELS, AI_VISION_PROVIDERS, DEFAULT_OPENROUTER_MODEL, readImageTextWithAi, resolveOpenRouterModel } from '../utils/aiTranslation';
-import { cropPageRegion, CroppedRegion, FrameRect, normalizeReadText, pageShowsImage } from '../utils/imageText';
+import { AI_PROVIDER_LABELS, AI_VISION_PROVIDERS } from '../utils/aiTranslation';
+import { cropPageRegion, CroppedRegion, FrameRect, pageShowsImage } from '../utils/imageText';
 import { BubbleReadStatus, BubbleTextPanel } from './BubbleTextPanel';
-import { readImageTextWithOcr } from '../utils/imageOcr';
+import { readCropText } from '../utils/cropReading';
+import { isCaptureViewOpen } from '../utils/screenReader';
 import {
   applyTextAnnotations,
   captureTextAnnotation,
@@ -4043,16 +4044,7 @@ export const EpubReader: React.FC<Props> = ({
     setBubbleRead({ image: crop.dataUrl, status: 'reading', text: '', error: '', reader });
     let result: { text: string; error: string };
     try {
-      let read: string;
-      if (reader === 'ocr' || !provider || !apiKey) {
-        read = await readImageTextWithOcr(crop);
-      } else {
-        const model = provider === 'openrouter'
-          ? await resolveOpenRouterModel(settings.openRouterModel?.trim() || DEFAULT_OPENROUTER_MODEL)
-          : undefined;
-        read = await readImageTextWithAi(provider, apiKey, crop, model);
-      }
-      const text = normalizeReadText(read);
+      const text = await readCropText(crop, reader, settings);
       result = { text, error: text ? '' : t('bubble.noText') };
       bubbleResultsRef.current[reader] = result;
     } catch (error) {
@@ -4061,7 +4053,7 @@ export const EpubReader: React.FC<Props> = ({
     }
     if (request !== bubbleRequestRef.current) return;
     setBubbleRead({ image: crop.dataUrl, status: result.text ? 'ready' : 'error', ...result, reader });
-  }, [imageTextReader, settings.aiApiKeys, settings.openRouterModel, t, visionProvider]);
+  }, [imageTextReader, settings, t, visionProvider]);
 
   /** Whether the mode started (it does not without the key for the AI it is set to use). */
   const startBubbleMode = useCallback((): boolean => {
@@ -4237,7 +4229,8 @@ export const EpubReader: React.FC<Props> = ({
     let cancelled = false;
     let removeListener: (() => Promise<void>) | undefined;
     void CapacitorApp.addListener('backButton', () => {
-      if (cancelled) return;
+      // A text read from another app's screen is on top: the back gesture is its own.
+      if (cancelled || isCaptureViewOpen()) return;
       const layer = [...backOrderRef.current].reverse()
         .map((id) => backLayersRef.current.find((item) => item.id === id && item.open))
         .find(Boolean);

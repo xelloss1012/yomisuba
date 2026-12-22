@@ -15,6 +15,7 @@ import { readStudyProgress, reviewQueue } from '../utils/studyProgress';
 import { importUrlAsEpub, UrlImportError } from '../utils/urlImport';
 import { textToEpub } from '../utils/textToEpub';
 import { importFileAsEpub, importPicturesAsEpub, isImportable } from '../utils/importFile';
+import { ScreenReaderCard } from './ScreenReaderCard';
 import { UpdateNotice } from './UpdateNotice';
 import { UpdateCheckToggle } from './UpdateCheckToggle';
 import { UpdateCheckNow } from './UpdateCheckNow';
@@ -349,6 +350,8 @@ export const FileDropZone: React.FC<Props> = ({
             </button>
           )}
         </div>
+        <ScreenReaderCard />
+
         {recentBooks.length === 0 && (
           <button
             type="button"

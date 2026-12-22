@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         registerPlugin(ShareTargetPlugin.class);
         registerPlugin(ReaderClipboardPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(ScreenReaderPlugin.class);
         super.onCreate(savedInstanceState);
         ShareTargetPlugin.deliver(this, getIntent());
     }

@@ -55,6 +55,8 @@ import { DriveConflict, DriveConflictModal } from './components/DriveConflictMod
 import { DeleteBookChoice, DeleteBookModal, DeleteBookRequest } from './components/DeleteBookModal';
 import { Loader2 } from 'lucide-react';
 import { bookNeedsPull, markAllBooksToPull, markBookPulled } from './utils/driveBooksToPull';
+import { returnToCapturedApp, ScreenCapture, watchScreenCaptures } from './utils/screenReader';
+import { ScreenCaptureView } from './components/ScreenCaptureView';
 import { bookDataKeys, bookKeyOf, listStoredBooks } from './utils/studyData';
 import { mergeProgress, readStudyProgress, STUDY_PROGRESS_EVENT, writeStudyProgress } from './utils/studyProgress';
 import type { DriveStudyState } from './components/StudyDashboard';
@@ -881,6 +883,14 @@ export const App: React.FC = () => {
   };
   useEffect(() => watchSharedContent((payload) => openSharedRef.current(payload)), []);
 
+  // A part of another app's screen to read (the floating button over other apps).
+  const [screenCapture, setScreenCapture] = useState<ScreenCapture | null>(null);
+  useEffect(() => watchScreenCaptures(setScreenCapture), []);
+  const closeScreenCapture = () => {
+    setScreenCapture(null);
+    void returnToCapturedApp();
+  };
+
   useEffect(() => {
     let cancelled = false;
     // The last book opens again only if the reader has not started doing something on the home screen
@@ -1264,6 +1274,9 @@ export const App: React.FC = () => {
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>{t(`opening.${openingStep}`, settings.language)}</span>
         </div>
+      )}
+      {screenCapture && (
+        <ScreenCaptureView capture={screenCapture} settings={settings} onClose={closeScreenCapture} />
       )}
       <DeleteBookModal
         request={deleteRequest}
