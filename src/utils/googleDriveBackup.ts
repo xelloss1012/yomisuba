@@ -222,7 +222,8 @@ async function restoreSessionSilently(): Promise<GoogleDriveSession | null> {
       // Read it again from Google below.
     }
     if (typeof profile.email !== 'string' || !profile.email) {
-      profile = await (await driveRequest(accessToken, 'https://www.googleapis.com/oauth2/v3/userinfo')).json();
+      // Not renewed again on failure: this is the renewal.
+      profile = await (await driveRequest(accessToken, 'https://www.googleapis.com/oauth2/v3/userinfo', {}, false)).json();
     }
     return {
       accessToken,
@@ -327,6 +328,42 @@ export async function refreshGoogleDriveSession(): Promise<GoogleDriveSession | 
   return restoreGoogleDriveSession();
 }
 
+type SessionListener = (session: GoogleDriveSession) => void;
+const sessionListeners = new Set<SessionListener>();
+
+/** Tells when the access to Drive was renewed on its own (an expired token replaced), to use the new one. */
+export function onGoogleDriveSessionRenewed(listener: SessionListener): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+let renewing: Promise<GoogleDriveSession | null> | null = null;
+
+/**
+ * A new access token, asked of Google without showing anything (the hour a token lasts has passed, or
+ * Google revoked it). Null when Google needs the person: then only signing in again gives one.
+ */
+export function renewGoogleDriveSession(): Promise<GoogleDriveSession | null> {
+  if (!renewing) {
+    renewing = (async () => {
+      recordGoogleDriveAuthDiagnostic('renew:started');
+      currentSession = null;
+      try {
+        const session = await restoreGoogleDriveSession();
+        recordGoogleDriveAuthDiagnostic(session ? 'renew:succeeded' : 'renew:needs-sign-in');
+        if (session) sessionListeners.forEach((listener) => listener(session));
+        return session;
+      } catch (error) {
+        recordGoogleDriveAuthDiagnostic('renew:failed', error);
+        return null;
+      }
+    })().finally(() => {
+      renewing = null;
+    });
+  }
+  return renewing;
+}
+
 export async function signOutGoogleDrive(): Promise<void> {
   await withTimeout(
     SocialLogin.logout({ provider: 'google' }),
@@ -336,7 +373,13 @@ export async function signOutGoogleDrive(): Promise<void> {
   forgetSession();
 }
 
-async function driveRequest(accessToken: string, url: string, init: RequestInit = {}): Promise<Response> {
+/**
+ * A request to Drive. A token renewed meanwhile is used instead of the one given (a long task started with
+ * the old one); an expired one (401) is renewed without asking the person, and the request made again.
+ */
+async function driveRequest(accessToken: string, url: string, init: RequestInit = {}, renewOnExpiry = true): Promise<Response> {
+  const latest = currentSession?.session.accessToken;
+  if (renewOnExpiry && latest && latest !== accessToken) accessToken = latest;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), DRIVE_REQUEST_TIMEOUT_MS);
   let response: Response;
@@ -357,6 +400,10 @@ async function driveRequest(accessToken: string, url: string, init: RequestInit 
   if (!response.ok) {
     const detail = await response.text();
     if (response.status === 401) {
+      if (renewOnExpiry) {
+        const renewed = await renewGoogleDriveSession();
+        if (renewed) return driveRequest(renewed.accessToken, url, init, false);
+      }
       throw new Error(tr('err.gdSessionExpired'));
     }
     throw new Error(tr('err.gdHttp', { status: response.status, detail: detail || response.statusText }));

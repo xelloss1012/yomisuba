@@ -40,6 +40,8 @@ import {
   restoreGoogleDriveSession,
   restoreGoogleDriveSettings,
   refreshGoogleDriveSession,
+  renewGoogleDriveSession,
+  onGoogleDriveSessionRenewed,
   queueGoogleDriveReaderData,
   syncPendingGoogleDriveReaderData,
   saveGoogleDriveReaderData,
@@ -503,15 +505,39 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * Trying the sync again starts with a new access token (the failure is often an expired one): asked of
+   * Google without showing anything, or, when Google needs the person, by choosing the account again,
+   * without signing out first.
+   */
   const handleRetrySync = () => {
     setSyncError(null);
-    const session = googleDriveSessionRef.current;
-    if (session) {
-      void loadDriveData(session).catch((error: unknown) => {
-        setSyncError(error instanceof Error ? error.message : String(error));
-      });
-    }
+    void (async () => {
+      let session = await renewGoogleDriveSession();
+      if (!session) {
+        setIsGoogleDriveSignInPending(true);
+        try {
+          session = await signInToGoogleDrive();
+        } catch (error) {
+          setSyncError(error instanceof Error ? error.message : String(error));
+          return;
+        } finally {
+          setIsGoogleDriveSignInPending(false);
+        }
+      }
+      googleDriveSessionRef.current = session;
+      setGoogleDriveSession(session);
+      await loadDriveData(session);
+    })().catch((error: unknown) => {
+      setSyncError(error instanceof Error ? error.message : String(error));
+    });
   };
+
+  // An access renewed on its own (an expired token replaced in the middle of a task): the new one is used.
+  useEffect(() => onGoogleDriveSessionRenewed((session) => {
+    googleDriveSessionRef.current = session;
+    setGoogleDriveSession(session);
+  }), []);
 
   useEffect(() => {
     let cancelled = false;
