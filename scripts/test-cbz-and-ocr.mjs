@@ -16,7 +16,7 @@ const server = await createServer({
 
 try {
   const { cbzToEpub } = await server.ssrLoadModule('/src/utils/cbzToEpub.ts');
-  const { cleanOcrText } = await server.ssrLoadModule('/src/utils/imageOcr.ts');
+  const { cleanOcrText, directionByShape } = await server.ssrLoadModule('/src/utils/imageOcr.ts');
 
   // A comic book archive: its pictures in the order of their numbers, junk left out, its details read.
   const comic = new JSZip();
@@ -151,6 +151,13 @@ try {
   }));
   assert.deepEqual(rarPages, [1, 2, 3], 'RAR pages in the order of their numbers');
   assert.equal(rarBook.file('OEBPS/p3.xhtml'), null, 'only pictures are pages');
+
+  // Which way text runs, from its shape: one column, one line, or several lines (undecided: read both ways).
+  const run = (from, to) => ({ from, to });
+  assert.equal(directionByShape([run(10, 50)], [run(0, 300)]), true, 'one column');
+  assert.equal(directionByShape([run(0, 400)], [run(10, 50)]), false, 'one line');
+  assert.equal(directionByShape([run(0, 40), run(60, 100), run(120, 160)], [run(0, 200)]), null, 'several lines');
+  assert.equal(directionByShape([], []), null);
 
   // What Tesseract returns, as Japanese is written.
   assert.equal(cleanOcrText('あ れ …財 布 を\n忘 れ ち ゃ っ た !'), 'あれ…財布を忘れちゃった！');

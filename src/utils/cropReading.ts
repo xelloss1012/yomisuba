@@ -5,7 +5,7 @@ import {
   readImageTextWithAi,
   resolveOpenRouterModel,
 } from './aiTranslation';
-import { readImageTextWithOcr } from './imageOcr';
+import { readImageTextWithOcr, TextDirection } from './imageOcr';
 import { CroppedRegion, normalizeReadText } from './imageText';
 
 type ReadingSettings = Pick<ReaderSettingsState, 'aiApiKeys' | 'openRouterModel' | 'imageTextReader'>;
@@ -19,16 +19,31 @@ export const visionProviderOf = (aiApiKeys: ReaderSettingsState['aiApiKeys']): A
 export const imageTextReaderOf = (settings: ReadingSettings): ImageTextReader =>
   settings.imageTextReader ?? (visionProviderOf(settings.aiApiKeys) ? 'ai' : 'ocr');
 
+/** The text read, and, read by OCR, which way it took the text to run. */
+export interface CropReading {
+  text: string;
+  vertical?: boolean;
+}
+
 /**
  * The text of a cut of a picture, read by OCR on the device or by an AI that sees. The AI is used only
- * with a key for it; without one, OCR reads. Throws when the reading fails.
+ * with a key for it; without one, OCR reads. OCR finds which way the text runs, unless it is told.
+ * Throws when the reading fails.
  */
-export async function readCropText(crop: CroppedRegion, reader: ImageTextReader, settings: ReadingSettings): Promise<string> {
+export async function readCropText(
+  crop: CroppedRegion,
+  reader: ImageTextReader,
+  settings: ReadingSettings,
+  direction: TextDirection = 'auto',
+): Promise<CropReading> {
   const provider = visionProviderOf(settings.aiApiKeys);
   const apiKey = provider ? settings.aiApiKeys[provider]?.trim() : undefined;
-  if (reader === 'ocr' || !provider || !apiKey) return normalizeReadText(await readImageTextWithOcr(crop));
+  if (reader === 'ocr' || !provider || !apiKey) {
+    const reading = await readImageTextWithOcr(crop, direction);
+    return { text: normalizeReadText(reading.text), vertical: reading.vertical };
+  }
   const model = provider === 'openrouter'
     ? await resolveOpenRouterModel(settings.openRouterModel?.trim() || DEFAULT_OPENROUTER_MODEL)
     : undefined;
-  return normalizeReadText(await readImageTextWithAi(provider, apiKey, crop, model));
+  return { text: normalizeReadText(await readImageTextWithAi(provider, apiKey, crop, model)) };
 }

@@ -71,6 +71,8 @@ export const zh: Record<string, string> = {
   'bubble.ocrName': '本机 OCR',
   'bubble.readBy': '由 {reader} 读取',
   'bubble.tryWith': '改用 {reader}',
+  'bubble.readHorizontal': '按横排文字读取',
+  'bubble.readVertical': '按竖排文字读取',
   'screenReader.title': '在其他应用上阅读',
   'screenReader.hint': '悬浮在其他应用（Kindle、漫画应用等）上的按钮：点按它，用手指圈出文字，Yomisuba 会用 OCR 或 AI 读取并可查词典。长按按钮即可移除。',
   'screenReader.allow': '允许显示在其他应用上层',

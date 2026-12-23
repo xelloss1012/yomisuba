@@ -37,6 +37,20 @@ function createCacheKey(
   return `${provider}:${targetLanguage}:${fingerprint(apiKey)}:${model ? `${model}:` : ''}${text.trim()}`;
 }
 
+// Earlier versions kept Google's failures as if they were translations, so that the text kept failing
+// for a week: those entries are dropped (the "could not translate" text of each interface language).
+const FAILED_TRANSLATIONS = new Set([
+  'Text konnte nicht übersetzt werden.',
+  'Could not translate text.',
+  'No se pudo traducir el texto.',
+  'Impossible de traduire le texte.',
+  'Impossibile tradurre il testo.',
+  '翻訳できませんでした。',
+  '텍스트를 번역할 수 없습니다.',
+  'Không thể dịch văn bản.',
+  '翻译文本失败。',
+]);
+
 function readEntries(): CachedTranslation[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -47,6 +61,7 @@ function readEntries(): CachedTranslation[] {
       entry &&
       typeof entry.cacheKey === 'string' &&
       typeof entry.translation === 'string' &&
+      !FAILED_TRANSLATIONS.has(entry.translation.trim()) &&
       entry.lastUsedAt >= cutoff
     );
   } catch {

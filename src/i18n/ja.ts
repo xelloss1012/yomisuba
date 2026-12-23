@@ -71,6 +71,8 @@ export const ja: Record<string, string> = {
   'bubble.ocrName': '端末のOCR',
   'bubble.readBy': '{reader}で読み取り',
   'bubble.tryWith': '{reader}で試す',
+  'bubble.readHorizontal': '横書きとして読む',
+  'bubble.readVertical': '縦書きとして読む',
   'screenReader.title': '他のアプリの上で読む',
   'screenReader.hint': '他のアプリ（Kindle、漫画アプリなど）の上に浮かぶボタンです。タップして文字を指で囲むと、YomisubaがOCRまたはAIで読み取り、辞書で調べられます。ボタンを長押しすると消えます。',
   'screenReader.allow': '他のアプリの上への表示を許可',

@@ -71,6 +71,8 @@ export const it: Record<string, string> = {
   'bubble.ocrName': 'l\'OCR del dispositivo',
   'bubble.readBy': 'Letto con {reader}',
   'bubble.tryWith': 'Prova con {reader}',
+  'bubble.readHorizontal': 'Leggi come testo orizzontale',
+  'bubble.readVertical': 'Leggi come testo verticale',
   'screenReader.title': 'Leggere sopra altre app',
   'screenReader.hint': 'Un pulsante mobile sopra altre app (Kindle, app di manga…): toccalo, cerchia il testo e Yomisuba lo legge con OCR o IA, con il suo dizionario. Tieni premuto il pulsante per toglierlo.',
   'screenReader.allow': 'Consenti la visualizzazione sopra altre app',

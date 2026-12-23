@@ -71,6 +71,8 @@ export const ko: Record<string, string> = {
   'bubble.ocrName': '기기 내 OCR',
   'bubble.readBy': '{reader}(으)로 읽음',
   'bubble.tryWith': '{reader}(으)로 시도',
+  'bubble.readHorizontal': '가로쓰기로 읽기',
+  'bubble.readVertical': '세로쓰기로 읽기',
   'screenReader.title': '다른 앱 위에서 읽기',
   'screenReader.hint': '다른 앱(Kindle, 만화 앱 등) 위에 떠 있는 버튼입니다. 누른 뒤 글자를 손가락으로 둘러싸면 Yomisuba가 OCR 또는 AI로 읽고 사전으로 찾아볼 수 있습니다. 버튼을 길게 누르면 사라집니다.',
   'screenReader.allow': '다른 앱 위에 표시 허용',

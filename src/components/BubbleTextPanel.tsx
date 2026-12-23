@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BookMarked, Check, Languages, Loader2, MessageSquareText, Pencil, RotateCw, Sparkles, X } from 'lucide-react';
+import { ArrowRightLeft, BookMarked, Check, Languages, Loader2, MessageSquareText, Pencil, RotateCw, Sparkles, X } from 'lucide-react';
 import { useT } from '../i18n/LanguageContext';
 import { splitIntoWords, TextPiece } from '../utils/textWords';
 import { getPageWordCategory, PageWordCategory } from './PageGlossaryModal';
@@ -19,6 +19,8 @@ interface Props {
   readBy: string;
   /** Reading the same cut with the other reader (OCR or AI), when there is one. */
   alternative?: { label: string; onUse: () => void };
+  /** Reading the cut again with the text taken the other way (OCR: horizontal instead of vertical). */
+  directionAlternative?: { label: string; onUse: () => void };
   /** Where what is looked up is kept, when the person names it (a capture from another app). */
   savedIn?: { title: string; titles: string[]; onChange: (title: string) => void };
   onChangeText: (text: string) => void;
@@ -49,6 +51,7 @@ export const BubbleTextPanel: React.FC<Props> = ({
   readingMessage,
   readBy,
   alternative,
+  directionAlternative,
   savedIn,
   onChangeText,
   onLookup,
@@ -190,6 +193,16 @@ export const BubbleTextPanel: React.FC<Props> = ({
                     {alternative.label}
                   </button>
                 )}
+                {directionAlternative && (
+                  <button
+                    type="button"
+                    onClick={directionAlternative.onUse}
+                    className="flex items-center gap-2 rounded-xl border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  >
+                    <ArrowRightLeft className="h-4 w-4" />
+                    {directionAlternative.label}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -226,9 +239,19 @@ export const BubbleTextPanel: React.FC<Props> = ({
               {!editing && pieces.length > 0 && (
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('bubble.wordsHint')}</p>
               )}
-              {(readBy || alternative) && (
+              {(readBy || alternative || directionAlternative) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                   <span>{readBy}</span>
+                  {directionAlternative && (
+                    <button
+                      type="button"
+                      onClick={directionAlternative.onUse}
+                      className="flex items-center gap-1.5 rounded-full border border-zinc-300 px-3 py-1.5 font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                    >
+                      <ArrowRightLeft className="h-3.5 w-3.5" />
+                      {directionAlternative.label}
+                    </button>
+                  )}
                   {alternative && (
                     <button
                       type="button"

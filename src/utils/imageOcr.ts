@@ -217,21 +217,66 @@ export const findBubbles = (picture: GreyPicture) => {
 type Bubble = ReturnType<typeof findBubbles>[number];
 
 /** A bubble alone on white, as grey levels, with its text columns when the text is vertical. */
+/** Which way the text of a picture runs: found from its ink, or as the person says. */
+export type TextDirection = 'auto' | 'vertical' | 'horizontal';
+
 interface BubbleInk {
   width: number;
   height: number;
   ink: Uint8ClampedArray;
+  /** Whether the text runs in columns (top to bottom, right to left) or in lines (left to right). */
+  vertical: boolean;
+  /** Whether that was told or clear from the shape, rather than assumed. */
+  sure: boolean;
   /** The text columns, right to left; empty for horizontal text. */
   columns: Array<{ from: number; to: number }>;
-  /** The width of a column of text: the size of a character. */
+  /** The size of a character. */
   textWidth: number;
 }
 
+/** The runs of columns (or of rows) of pixels with ink, with how much ink each holds. */
+const inkRuns = (ink: Uint8ClampedArray, width: number, height: number, alongX: boolean) => {
+  const length = alongX ? width : height;
+  const counts = new Uint32Array(length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) if (ink[y * width + x] < 128) counts[alongX ? x : y] += 1;
+  }
+  const runs: Array<{ from: number; to: number; weight: number }> = [];
+  for (let at = 0; at < length; at += 1) {
+    if (!counts[at]) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.to === at - 1) {
+      last.to = at;
+      last.weight += counts[at];
+    } else {
+      runs.push({ from: at, to: at, weight: counts[at] });
+    }
+  }
+  return runs;
+};
+
 /**
- * One bubble alone on white, its furigana taken out: in vertical text, the columns much narrower than the
- * text's own, whose kana Tesseract would mix into the text.
+ * Which way text runs, when its shape tells: a block much taller than wide is one column, one much wider
+ * than tall is one line. Otherwise (several lines) its shape does not tell: characters stand on a grid
+ * in both writings, so the gaps between columns and between rows look alike. Null then.
  */
-const bubbleInk = (picture: GreyPicture, bubble: Bubble, vertical: boolean): BubbleInk => {
+export const directionByShape = (
+  columnRuns: Array<{ from: number; to: number }>,
+  rowRuns: Array<{ from: number; to: number }>,
+): boolean | null => {
+  if (!columnRuns.length || !rowRuns.length) return null;
+  const inkWidth = columnRuns[columnRuns.length - 1].to - columnRuns[0].from + 1;
+  const inkHeight = rowRuns[rowRuns.length - 1].to - rowRuns[0].from + 1;
+  if (inkHeight > inkWidth * 2.5) return true;
+  if (inkWidth > inkHeight * 2.5) return false;
+  return null;
+};
+
+/**
+ * One bubble alone on white, its furigana taken out (the lines much thinner than the text's own: columns
+ * beside vertical text, rows above horizontal text), whose kana Tesseract would mix into the text.
+ */
+const bubbleInk = (picture: GreyPicture, bubble: Bubble, direction: TextDirection): BubbleInk => {
   const { region, label, labels } = bubble;
   const width = region.right - region.left + 1;
   const height = region.bottom - region.top + 1;
@@ -251,34 +296,30 @@ const bubbleInk = (picture: GreyPicture, bubble: Bubble, vertical: boolean): Bub
   const largest = blots[Math.floor(blots.length * 0.9)] || 0;
   const typical = blots.filter((size) => size >= largest * 0.6);
   const textWidth = typical[Math.floor(typical.length / 2)] || 0;
-  if (!vertical || !textWidth) return { width, height, ink, columns: [], textWidth };
+  const columnRuns = inkRuns(ink, width, height, true);
+  const rowRuns = inkRuns(ink, width, height, false);
+  const byShape = directionByShape(columnRuns, rowRuns);
+  const vertical = direction === 'auto' ? byShape ?? true : direction === 'vertical';
+  const sure = direction !== 'auto' || byShape !== null;
+  if (!textWidth) return { width, height, ink, vertical, sure, columns: [], textWidth };
 
-  // The runs of columns of pixels with ink: text columns and furigana columns.
-  const counts = new Uint32Array(width);
-  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) if (ink[y * width + x] < 128) counts[x] += 1;
-  const runs: Array<{ from: number; to: number; weight: number }> = [];
-  for (let x = 0; x < width; x += 1) {
-    if (!counts[x]) continue;
-    const last = runs[runs.length - 1];
-    if (last && last.to === x - 1) {
-      last.to = x;
-      last.weight += counts[x];
-    } else {
-      runs.push({ from: x, to: x, weight: counts[x] });
-    }
-  }
-  const columns: Array<{ from: number; to: number }> = [];
-  for (const run of runs) {
-    if (run.to - run.from + 1 < textWidth * 0.62) {
-      for (let y = 0; y < height; y += 1) for (let x = run.from; x <= run.to; x += 1) ink[y * width + x] = 255;
+  // Furigana: the lines across the text's direction much thinner than a character.
+  const lines = vertical ? columnRuns : rowRuns;
+  const kept: Array<{ from: number; to: number }> = [];
+  for (const line of lines) {
+    if (line.to - line.from + 1 < textWidth * 0.62) {
+      for (let at = line.from; at <= line.to; at += 1) {
+        if (vertical) for (let y = 0; y < height; y += 1) ink[y * width + at] = 255;
+        else for (let x = 0; x < width; x += 1) ink[at * width + x] = 255;
+      }
       continue;
     }
-    // A column split by a thin gap (a character's strokes) stays one column.
-    const last = columns[columns.length - 1];
-    if (last && run.from - last.to <= textWidth * 0.2) last.to = run.to;
-    else columns.push({ from: run.from, to: run.to });
+    // A line split by a thin gap (a character's strokes) stays one line.
+    const last = kept[kept.length - 1];
+    if (last && line.from - last.to <= textWidth * 0.2) last.to = line.to;
+    else kept.push({ from: line.from, to: line.to });
   }
-  return { width, height, ink, columns: columns.reverse(), textWidth };
+  return { width, height, ink, vertical, sure, columns: vertical ? kept.reverse() : [], textWidth };
 };
 
 /**
@@ -355,9 +396,9 @@ const recognize = async (picture: string, vertical: boolean) => {
  * (right to left): whole reads clean columns best, one by one reads columns at different heights (two
  * bubbles touching) best. The reading Tesseract is surer of is kept.
  */
-const readBubble = async (bubble: BubbleInk, vertical: boolean) => {
-  const whole = await recognize(inkPicture(bubble), vertical);
-  if (!vertical || bubble.columns.length < 2) return whole;
+const readBubble = async (bubble: BubbleInk) => {
+  const whole = await recognize(inkPicture(bubble), bubble.vertical);
+  if (!bubble.vertical || bubble.columns.length < 2) return whole;
   let text = '';
   let confidence = 0;
   for (const column of bubble.columns) {
@@ -369,28 +410,57 @@ const readBubble = async (bubble: BubbleInk, vertical: boolean) => {
   return byColumn.confidence > whole.confidence ? byColumn : whole;
 };
 
+/** What OCR read, and which way it took the text to run. */
+export interface OcrReading {
+  text: string;
+  vertical: boolean;
+}
+
+/**
+ * A bubble read the way it is told, or found from its shape; when its shape does not tell, it is read
+ * both ways and the reading Tesseract is surer of, and that looks more like Japanese, is kept (text read
+ * the wrong way round comes out as nonsense, with low confidence).
+ */
+const readInk = async (picture: GreyPicture, bubble: Bubble, direction: TextDirection) => {
+  const first = bubbleInk(picture, bubble, direction);
+  if (!first.textWidth) return null;
+  const read = await readBubble(first);
+  const reading = { ...read, vertical: first.vertical };
+  if (first.sure) return reading;
+  const other = bubbleInk(picture, bubble, first.vertical ? 'horizontal' : 'vertical');
+  const otherRead = { ...(await readBubble(other)), vertical: other.vertical };
+  const score = (candidate: { text: string; confidence: number }) => candidate.confidence * japaneseShare(candidate.text);
+  return score(otherRead) > score(reading) ? otherRead : reading;
+};
+
 /**
  * The Japanese text of a cut of a picture. Its speech bubbles are read one by one, alone, without their
  * furigana, vertical text column by column; what reads as nonsense (a face taken for a bubble) is left
- * out. A cut with no bubble found (drawn tightly inside one) is read whole. Vertical text is assumed where
- * the shape is taller than wide.
+ * out. A cut with no bubble found (drawn tightly inside one) is read whole. Which way the text runs is
+ * found for each bubble, unless the person says it.
  */
-export async function readImageTextWithOcr(crop: CroppedRegion): Promise<string> {
-  const vertical = crop.height >= crop.width * 0.8;
+export async function readImageTextWithOcr(crop: CroppedRegion, direction: TextDirection = 'auto'): Promise<OcrReading> {
   const picture = await greyPicture(crop.dataUrl).catch(() => null);
   const bubbles = picture ? findBubbles(picture).sort(readingOrder) : [];
+  let vertical: boolean | null = null;
   if (picture && bubbles.length) {
     const texts: string[] = [];
     for (const bubble of bubbles) {
-      const tall = bubble.region.bottom - bubble.region.top >= (bubble.region.right - bubble.region.left) * 0.8;
-      const ink = bubbleInk(picture, bubble, tall || vertical);
-      // A white area with nothing written in it.
-      if (!ink.textWidth) continue;
-      const { text, confidence } = await readBubble(ink, tall || vertical);
-      if (text && confidence >= 40 && japaneseShare(text) >= 0.6) texts.push(text);
+      const reading = await readInk(picture, bubble, direction);
+      // A white area with nothing written in it, or nonsense (a face taken for a bubble).
+      if (!reading || !reading.text || reading.confidence < 40 || japaneseShare(reading.text) < 0.6) continue;
+      texts.push(reading.text);
+      vertical ??= reading.vertical;
     }
-    if (texts.length) return texts.join('\n');
+    if (texts.length) return { text: texts.join('\n'), vertical: vertical ?? true };
   }
-  const whole = await withoutFrameLines(crop.dataUrl).catch(() => crop.dataUrl);
-  return (await recognize(whole, vertical)).text;
+  // No bubble: the whole cut, without the lines of frames, as one block.
+  const whole = await greyPicture(await withoutFrameLines(crop.dataUrl).catch(() => crop.dataUrl));
+  const all = {
+    region: { area: whole.width * whole.height, left: 0, top: 0, right: whole.width - 1, bottom: whole.height - 1, touchesEdge: true },
+    label: 1,
+    labels: new Int32Array(whole.width * whole.height).fill(1),
+  };
+  const reading = await readInk(whole, all, direction);
+  return { text: reading?.text ?? '', vertical: reading?.vertical ?? true };
 }

@@ -71,6 +71,8 @@ export const vi: Record<string, string> = {
   'bubble.ocrName': 'OCR trên máy',
   'bubble.readBy': 'Đọc bằng {reader}',
   'bubble.tryWith': 'Thử bằng {reader}',
+  'bubble.readHorizontal': 'Đọc như chữ ngang',
+  'bubble.readVertical': 'Đọc như chữ dọc',
   'screenReader.title': 'Đọc trên ứng dụng khác',
   'screenReader.hint': 'Một nút nổi trên ứng dụng khác (Kindle, ứng dụng manga…): chạm vào, khoanh vùng chữ và Yomisuba sẽ đọc bằng OCR hoặc AI, kèm từ điển. Nhấn giữ nút để gỡ nó.',
   'screenReader.allow': 'Cho phép hiển thị trên ứng dụng khác',

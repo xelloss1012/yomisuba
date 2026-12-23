@@ -34,6 +34,7 @@ import { AI_PROVIDER_LABELS, AI_VISION_PROVIDERS } from '../utils/aiTranslation'
 import { cropPageRegion, CroppedRegion, FrameRect, pageShowsImage } from '../utils/imageText';
 import { BubbleReadStatus, BubbleTextPanel } from './BubbleTextPanel';
 import { readCropText } from '../utils/cropReading';
+import type { TextDirection } from '../utils/imageOcr';
 import { isCaptureViewOpen } from '../utils/screenReader';
 import {
   applyTextAnnotations,
@@ -408,9 +409,10 @@ export const EpubReader: React.FC<Props> = ({
   const [pageHasImage, setPageHasImage] = useState(false);
   const [isBubbleMode, setIsBubbleMode] = useState(false);
   const [bubbleOutline, setBubbleOutline] = useState<Array<{ x: number; y: number }> | null>(null);
-  const [bubbleRead, setBubbleRead] = useState<{ image: string | null; status: BubbleReadStatus; text: string; error: string; reader?: ImageTextReader } | null>(null);
+  const [bubbleRead, setBubbleRead] = useState<{ image: string | null; status: BubbleReadStatus; text: string; error: string; reader?: ImageTextReader; vertical?: boolean } | null>(null);
   // What each reader made of the bubble on screen, so that going back to one does not read it again.
-  const bubbleResultsRef = useRef<Partial<Record<ImageTextReader, { text: string; error: string }>>>({});
+  // Kept by reader and, for OCR, by the way it was told the text runs ("ocr:auto", "ocr:horizontal"…).
+  const bubbleResultsRef = useRef<Record<string, { text: string; error: string; vertical?: boolean }>>({});
   const bubbleCropRef = useRef<CroppedRegion | null>(null);
   // A long press on a picture starts drawing around a bubble (set where that is defined).
   const startBubbleModeRef = useRef<() => boolean>(() => false);
@@ -4029,24 +4031,25 @@ export const EpubReader: React.FC<Props> = ({
    * Reads a cut with the reader chosen in the settings, or with the other one when the person asks to try
    * it (an OCR reading that does not convince, tried again with the AI). Each reader reads a cut once.
    */
-  const readBubbleCrop = useCallback(async (crop: CroppedRegion, chosen: ImageTextReader = imageTextReader) => {
+  const readBubbleCrop = useCallback(async (crop: CroppedRegion, chosen: ImageTextReader = imageTextReader, direction: TextDirection = 'auto') => {
     const provider = visionProvider;
     const apiKey = provider ? settings.aiApiKeys[provider]?.trim() : undefined;
     const reader: ImageTextReader = chosen === 'ai' && provider && apiKey ? 'ai' : 'ocr';
     if (chosen === 'ai' && reader !== 'ai') return;
     const request = bubbleRequestRef.current + 1;
     bubbleRequestRef.current = request;
-    const known = bubbleResultsRef.current[reader];
+    const cacheKey = reader === 'ocr' ? `ocr:${direction}` : reader;
+    const known = bubbleResultsRef.current[cacheKey];
     if (known) {
       setBubbleRead({ image: crop.dataUrl, status: known.text ? 'ready' : 'error', ...known, reader });
       return;
     }
     setBubbleRead({ image: crop.dataUrl, status: 'reading', text: '', error: '', reader });
-    let result: { text: string; error: string };
+    let result: { text: string; error: string; vertical?: boolean };
     try {
-      const text = await readCropText(crop, reader, settings);
-      result = { text, error: text ? '' : t('bubble.noText') };
-      bubbleResultsRef.current[reader] = result;
+      const { text, vertical } = await readCropText(crop, reader, settings, direction);
+      result = { text, error: text ? '' : t('bubble.noText'), vertical };
+      bubbleResultsRef.current[cacheKey] = result;
     } catch (error) {
       // A failure is not kept: trying again reads again.
       result = { text: '', error: t('bubble.error', { message: error instanceof Error ? error.message : String(error) }) };
@@ -5085,6 +5088,14 @@ export const EpubReader: React.FC<Props> = ({
           ? t('bubble.readingOcr')
           : t('bubble.reading', { provider: AI_PROVIDER_LABELS[visionProvider] })}
         readBy={bubbleRead?.reader ? t('bubble.readBy', { reader: readerName(bubbleRead.reader) }) : ''}
+        directionAlternative={bubbleRead?.reader === 'ocr' && bubbleRead.vertical !== undefined && bubbleRead.status !== 'reading'
+          ? {
+            label: bubbleRead.vertical ? t('bubble.readHorizontal') : t('bubble.readVertical'),
+            onUse: () => {
+              if (bubbleCropRef.current) void readBubbleCrop(bubbleCropRef.current, 'ocr', bubbleRead.vertical ? 'horizontal' : 'vertical');
+            },
+          }
+          : undefined}
         alternative={otherBubbleReader && bubbleRead?.status !== 'reading'
           ? {
             label: t('bubble.tryWith', { reader: readerName(otherBubbleReader) }),

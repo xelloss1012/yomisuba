@@ -8,6 +8,7 @@ import {
   resolveOpenRouterModel,
   translateWithAi,
 } from '../utils/aiTranslation';
+import { translateWithGoogle } from '../utils/googleTranslate';
 import { getCachedTranslation, saveCachedTranslation } from '../utils/translationCache';
 import { DictionaryEntry, getDictionarySearchTerms } from '../utils/dictionary';
 import { isOptionalDictionaryId, JMDICT_SOURCE, OPTIONAL_DICTIONARIES } from '../utils/optionalDictionaries';
@@ -145,14 +146,7 @@ export const TranslationModal: React.FC<Props> = ({
         if (aiProvider && aiApiKey) {
           result = await translateWithAi(aiProvider, aiApiKey, selectedText, model || openRouterModel, translationLanguage);
         } else {
-          const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${translationLanguage}&dt=t&q=${encodeURIComponent(selectedText)}`;
-          const res = await fetch(url);
-          const data = await res.json();
-          if (data && data[0]) {
-            result = data[0].map((item: [string]) => item[0]).join('');
-          } else {
-            result = t('translate.errorTranslate');
-          }
+          result = await translateWithGoogle(selectedText, translationLanguage);
         }
         if (cancelled) return;
         setTranslatedText(result);
@@ -162,10 +156,12 @@ export const TranslationModal: React.FC<Props> = ({
         if (hasUsableTranslation(result)) {
           recordSuccessfulSearch(selectedText, searchId);
         }
-      } catch {
+      } catch (error) {
+        // A failure is not kept: the next time it is asked again. Why it failed is shown, for a report.
         if (!cancelled) {
           setTranslationError(true);
-          setTranslatedText(t('translate.errorTranslate'));
+          const reason = error instanceof Error && error.message ? ` (${error.message})` : '';
+          setTranslatedText(`${t('translate.errorTranslate')}${reason}`);
         }
       } finally {
         if (!cancelled) setIsLoading(false);

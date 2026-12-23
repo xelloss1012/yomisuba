@@ -4,6 +4,7 @@ import type { AiProvider, ImageTextReader, ReaderSettingsState } from '../types/
 import { useT } from '../i18n/LanguageContext';
 import { AI_PROVIDER_LABELS } from '../utils/aiTranslation';
 import { imageTextReaderOf, readCropText, visionProviderOf } from '../utils/cropReading';
+import type { TextDirection } from '../utils/imageOcr';
 import { recordFrequentQuery, readFrequentQueries } from '../utils/frequentQueries';
 import { ScreenCapture, setCaptureViewOpen } from '../utils/screenReader';
 import { captureBookKey, captureTitles, currentCaptureTitle, setCaptureTitle } from '../utils/captureCollections';
@@ -40,10 +41,11 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
     () => (['gemini', 'openai', 'deepseek', 'openrouter'] as AiProvider[]).filter((provider) => Boolean(settings.aiApiKeys[provider]?.trim())),
     [settings.aiApiKeys],
   );
-  const [reading, setReading] = useState<{ status: BubbleReadStatus; text: string; error: string; reader: ImageTextReader }>(
+  const [reading, setReading] = useState<{ status: BubbleReadStatus; text: string; error: string; reader: ImageTextReader; vertical?: boolean }>(
     { status: 'reading', text: '', error: '', reader: imageTextReaderOf(settings) },
   );
-  const results = useRef<Partial<Record<ImageTextReader, { text: string; error: string }>>>({});
+  // Kept by reader and, for OCR, by the way it was told the text runs.
+  const results = useRef<Record<string, { text: string; error: string; vertical?: boolean }>>({});
   const request = useRef(0);
   const [lookup, setLookup] = useState<string | null>(null);
   const [searchToken, setSearchToken] = useState(0);
@@ -70,20 +72,21 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
     setFavorites(stored);
   }, [bookKey, favoritesKey, frequentKey, historyKey]);
 
-  const read = useCallback(async (reader: ImageTextReader) => {
+  const read = useCallback(async (reader: ImageTextReader, direction: TextDirection = 'auto') => {
     const id = request.current + 1;
     request.current = id;
-    const known = results.current[reader];
+    const cacheKey = reader === 'ocr' ? `ocr:${direction}` : reader;
+    const known = results.current[cacheKey];
     if (known) {
       setReading({ status: known.text ? 'ready' : 'error', ...known, reader });
       return;
     }
     setReading({ status: 'reading', text: '', error: '', reader });
-    let result: { text: string; error: string };
+    let result: { text: string; error: string; vertical?: boolean };
     try {
-      const text = await readCropText(capture.crop, reader, settings);
-      result = { text, error: text ? '' : t('bubble.noText') };
-      results.current[reader] = result;
+      const { text, vertical } = await readCropText(capture.crop, reader, settings, direction);
+      result = { text, error: text ? '' : t('bubble.noText'), vertical };
+      results.current[cacheKey] = result;
     } catch (error) {
       result = { text: '', error: t('bubble.error', { message: error instanceof Error ? error.message : String(error) }) };
     }
@@ -190,6 +193,12 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
           ? t('bubble.readingOcr')
           : t('bubble.reading', { provider: AI_PROVIDER_LABELS[visionProvider] })}
         readBy={reading.status === 'reading' ? '' : t('bubble.readBy', { reader: readerName(reading.reader) })}
+        directionAlternative={reading.reader === 'ocr' && reading.vertical !== undefined && reading.status !== 'reading'
+          ? {
+            label: reading.vertical ? t('bubble.readHorizontal') : t('bubble.readVertical'),
+            onUse: () => { void read('ocr', reading.vertical ? 'horizontal' : 'vertical'); },
+          }
+          : undefined}
         alternative={other && reading.status !== 'reading'
           ? { label: t('bubble.tryWith', { reader: readerName(other) }), onUse: () => { void read(other); } }
           : undefined}
