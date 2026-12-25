@@ -55,14 +55,18 @@ export const startScreenReader = (labels: ScreenReaderLabels): Promise<ScreenRea
 export const stopScreenReader = (): Promise<ScreenReaderStatus> => ScreenReader.stop();
 export const returnToCapturedApp = (): Promise<void> => ScreenReader.finish().catch(() => undefined);
 
-/** A capture to read: the screen it comes from, and the part drawn round as the cut to read. */
+/**
+ * A capture to read: the screen it comes from, and the part drawn round as the cut to read. Without a cut,
+ * the dictionary's button was pressed: a word is to be looked up over that screen.
+ */
 export interface ScreenCapture {
   screen: string;
-  crop: CroppedRegion;
+  crop?: CroppedRegion;
 }
 
 const asCapture = (native: NativeCapture): ScreenCapture | null => {
-  if (!native.crop || !native.screen) return null;
+  if (!native.screen) return null;
+  if (!native.crop) return { screen: `data:image/jpeg;base64,${native.screen}` };
   return {
     screen: `data:image/jpeg;base64,${native.screen}`,
     crop: {

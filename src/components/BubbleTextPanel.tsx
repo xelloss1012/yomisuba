@@ -22,7 +22,7 @@ interface Props {
   /** Reading the cut again with the text taken the other way (OCR: horizontal instead of vertical). */
   directionAlternative?: { label: string; onUse: () => void };
   /** Where what is looked up is kept, when the person names it (a capture from another app). */
-  savedIn?: { title: string; titles: string[]; onChange: (title: string) => void };
+  savedIn?: SavedIn;
   onChangeText: (text: string) => void;
   /** A word, or the whole text, to look up and translate. */
   onLookup: (text: string) => void;
@@ -36,6 +36,58 @@ const wordClasses: Record<PageWordCategory, string> = {
   adjective: 'bg-emerald-100 text-emerald-950 dark:bg-emerald-900/50 dark:text-emerald-100',
   particle: 'bg-violet-100 text-violet-950 dark:bg-violet-900/50 dark:text-violet-100',
   other: 'bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100',
+};
+
+/** Where what is looked up is kept (a capture's book), and changing it: a title typed or one used before. */
+export interface SavedIn {
+  title: string;
+  titles: string[];
+  onChange: (title: string) => void;
+}
+
+export const SavedInRow: React.FC<{ savedIn: SavedIn }> = ({ savedIn }) => {
+  const t = useT();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  return renaming === null ? (
+    <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
+      <BookMarked className="h-4 w-4 shrink-0 text-indigo-500" />
+      <span className="min-w-0 flex-1 truncate">{t('capture.savedIn', { title: savedIn.title })}</span>
+      <button
+        type="button"
+        onClick={() => setRenaming(savedIn.title)}
+        className="shrink-0 rounded-full border border-zinc-300 px-2.5 py-1 font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+      >
+        {t('capture.change')}
+      </button>
+    </div>
+  ) : (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        savedIn.onChange(renaming);
+        setRenaming(null);
+      }}
+    >
+      <input
+        autoFocus
+        value={renaming}
+        onChange={(event) => setRenaming(event.target.value)}
+        list="capture-titles"
+        placeholder={t('capture.titlePlaceholder')}
+        className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+      />
+      <datalist id="capture-titles">
+        {savedIn.titles.map((title) => <option key={title} value={title} />)}
+      </datalist>
+      <button
+        type="submit"
+        className="shrink-0 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+      >
+        {t('bubble.done')}
+      </button>
+    </form>
+  );
 };
 
 /**
@@ -60,7 +112,6 @@ export const BubbleTextPanel: React.FC<Props> = ({
 }) => {
   const t = useT();
   const [editing, setEditing] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
   const [pieces, setPieces] = useState<TextPiece[]>([]);
 
   useEffect(() => {
@@ -116,46 +167,7 @@ export const BubbleTextPanel: React.FC<Props> = ({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
-          {savedIn && (renaming === null ? (
-            <div className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
-              <BookMarked className="h-4 w-4 shrink-0 text-indigo-500" />
-              <span className="min-w-0 flex-1 truncate">{t('capture.savedIn', { title: savedIn.title })}</span>
-              <button
-                type="button"
-                onClick={() => setRenaming(savedIn.title)}
-                className="shrink-0 rounded-full border border-zinc-300 px-2.5 py-1 font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              >
-                {t('capture.change')}
-              </button>
-            </div>
-          ) : (
-            <form
-              className="flex items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                savedIn.onChange(renaming);
-                setRenaming(null);
-              }}
-            >
-              <input
-                autoFocus
-                value={renaming}
-                onChange={(event) => setRenaming(event.target.value)}
-                list="capture-titles"
-                placeholder={t('capture.titlePlaceholder')}
-                className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-              <datalist id="capture-titles">
-                {savedIn.titles.map((title) => <option key={title} value={title} />)}
-              </datalist>
-              <button
-                type="submit"
-                className="shrink-0 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-              >
-                {t('bubble.done')}
-              </button>
-            </form>
-          ))}
+          {savedIn && <SavedInRow savedIn={savedIn} />}
           {image && (
             <img
               src={image}

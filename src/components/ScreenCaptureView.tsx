@@ -21,7 +21,8 @@ import {
   TranslationFavorite,
   TranslationFavoriteCandidate,
 } from '../utils/translationFavorites';
-import { BubbleReadStatus, BubbleTextPanel } from './BubbleTextPanel';
+import { BubbleReadStatus, BubbleTextPanel, SavedInRow } from './BubbleTextPanel';
+import { DictionarySearchSheet } from './DictionarySearchSheet';
 import { TranslationModal } from './TranslationModal';
 
 interface Props {
@@ -73,6 +74,8 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
   }, [bookKey, favoritesKey, frequentKey, historyKey]);
 
   const read = useCallback(async (reader: ImageTextReader, direction: TextDirection = 'auto') => {
+    const crop = capture.crop;
+    if (!crop) return;
     const id = request.current + 1;
     request.current = id;
     const cacheKey = reader === 'ocr' ? `ocr:${direction}` : reader;
@@ -84,7 +87,7 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
     setReading({ status: 'reading', text: '', error: '', reader });
     let result: { text: string; error: string; vertical?: boolean };
     try {
-      const { text, vertical } = await readCropText(capture.crop, reader, settings, direction);
+      const { text, vertical } = await readCropText(crop, reader, settings, direction);
       result = { text, error: text ? '' : t('bubble.noText'), vertical };
       results.current[cacheKey] = result;
     } catch (error) {
@@ -93,11 +96,11 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
     if (id === request.current) setReading({ status: result.text ? 'ready' : 'error', ...result, reader });
   }, [capture.crop, settings, t]);
 
-  // A new capture: read from the start.
+  // A new capture: read from the start (a search has nothing to read).
   useEffect(() => {
     results.current = {};
     setLookup(null);
-    void read(imageTextReaderOf(settings));
+    if (capture.crop) void read(imageTextReaderOf(settings));
     // Only a new capture reads again; a change of settings meanwhile does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [capture]);
@@ -183,6 +186,11 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
     <div className="fixed inset-0 z-[70] bg-black" data-capture-view>
       {/* The screen it was taken from, so that the reading looks laid over that app. */}
       <img src={capture.screen} alt="" className="absolute inset-0 h-full w-full object-fill opacity-90" />
+      {/* The dictionary's button: a word typed is looked up over the other app's screen. */}
+      <DictionarySearchSheet isOpen={!capture.crop} onSearch={lookUp} onClose={onClose}>
+        <SavedInRow savedIn={{ title, titles: captureTitles(), onChange: (next) => setTitle(setCaptureTitle(next)) }} />
+      </DictionarySearchSheet>
+      {capture.crop && (
       <BubbleTextPanel
         isOpen
         image={capture.crop.dataUrl}
@@ -208,6 +216,7 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
         onRetry={() => { results.current = {}; void read(reading.reader); }}
         onClose={onClose}
       />
+      )}
       <TranslationModal
         isOpen={lookup !== null}
         onClose={() => setLookup(null)}

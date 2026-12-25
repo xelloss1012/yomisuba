@@ -14,6 +14,7 @@ import {
   List,
   History,
   Search,
+  BookA,
   Languages,
   BookOpen,
   Eye,
@@ -27,6 +28,8 @@ interface Props {
   onToggleToc: () => void;
   onOpenBookmarks: () => void;
   onOpenSearch: () => void;
+  /** The dictionary, to look up a word without selecting it. */
+  onOpenDictionary: () => void;
   bookmarkCount: number;
   annotationCount: number;
   onOpenHistory: () => void;
@@ -57,6 +60,7 @@ export const ReaderNavbar: React.FC<Props> = ({
   onToggleToc,
   onOpenBookmarks,
   onOpenSearch,
+  onOpenDictionary,
   bookmarkCount,
   annotationCount,
   onOpenHistory,
@@ -141,6 +145,14 @@ export const ReaderNavbar: React.FC<Props> = ({
               className="tap-area rounded-lg p-2 text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
               <Search className="h-4 w-4" />
+            </button>
+            <button
+              onClick={onOpenDictionary}
+              title={t('dictionarySearch.title')}
+              aria-label={t('dictionarySearch.title')}
+              className="tap-area rounded-lg p-2 text-zinc-700 transition-colors hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              <BookA className="h-4 w-4" />
             </button>
             <button
               onClick={onOpenHistory}

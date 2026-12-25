@@ -29,10 +29,12 @@ import {
   Bookmark,
   BookmarkCheck,
   MessageSquareText,
+  BookA,
 } from 'lucide-react';
 import { AI_PROVIDER_LABELS, AI_VISION_PROVIDERS } from '../utils/aiTranslation';
 import { cropPageRegion, CroppedRegion, FrameRect, pageShowsImage } from '../utils/imageText';
 import { BubbleReadStatus, BubbleTextPanel } from './BubbleTextPanel';
+import { DictionarySearchSheet } from './DictionarySearchSheet';
 import { readCropText } from '../utils/cropReading';
 import type { TextDirection } from '../utils/imageOcr';
 import { isCaptureViewOpen } from '../utils/screenReader';
@@ -408,6 +410,14 @@ export const EpubReader: React.FC<Props> = ({
   // bubble, and what was read from it.
   const [pageHasImage, setPageHasImage] = useState(false);
   const [isBubbleMode, setIsBubbleMode] = useState(false);
+  // The dictionary without a selection: a word typed is looked up as a selected one is.
+  const [isDictionarySearchOpen, setIsDictionarySearchOpen] = useState(false);
+  // A text looked up that is not the page's selection (from a bubble, or typed in the dictionary).
+  const [externalLookup, setExternalLookup] = useState<string | null>(null);
+  // However the panel closes (back gesture, a tap outside), what it showed goes with it.
+  useEffect(() => {
+    if (!isTranslateOpen) setExternalLookup(null);
+  }, [isTranslateOpen]);
   const [bubbleOutline, setBubbleOutline] = useState<Array<{ x: number; y: number }> | null>(null);
   const [bubbleRead, setBubbleRead] = useState<{ image: string | null; status: BubbleReadStatus; text: string; error: string; reader?: ImageTextReader; vertical?: boolean } | null>(null);
   // What each reader made of the bubble on screen, so that going back to one does not read it again.
@@ -4172,12 +4182,14 @@ export const EpubReader: React.FC<Props> = ({
     setSelectedText('');
   }, []);
 
-  /** A word of the bubble, or all its text, looked up in the dictionary and translated, as a selection is. */
+  /**
+   * A word of a bubble, all its text, or a word typed in the dictionary, looked up and translated as a
+   * selection is. It is kept apart from the page's selection, which the page clears on its own (when the
+   * search field takes the focus, say) and would empty the panel.
+   */
   const lookUpBubbleText = useCallback((text: string) => {
     if (!text.trim()) return;
-    selectedTextRef.current = text;
-    setSelectedText(text);
-    setSelectionPos(null);
+    setExternalLookup(text);
     setFrequentSearchToken((token) => token + 1);
     setAiTranslationProvider(undefined);
     setIsTranslateOpen(true);
@@ -4187,14 +4199,15 @@ export const EpubReader: React.FC<Props> = ({
   // the bubble, for a word of a picture).
   const translationBookContext = useMemo(() => {
     if (!isTranslateOpen) return undefined;
+    const looked = (externalLookup ?? selectedText).trim();
     const bubbleText = bubbleRead?.text?.trim();
-    const sentence = bubbleText && bubbleText.includes(selectedText.trim())
+    const sentence = bubbleText && bubbleText.includes(looked)
       ? bubbleText
-      : selectionSentenceFor(selectedText);
+      : externalLookup === null ? selectionSentenceFor(selectedText) : undefined;
     return { title: epub.metadata.title, creator: epub.metadata.creator, sentence };
     // The sentence is read once the text is chosen; the bubble's text, as it was then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isTranslateOpen, selectedText, epub.metadata.title, epub.metadata.creator]);
+  }, [isTranslateOpen, selectedText, externalLookup, epub.metadata.title, epub.metadata.creator]);
 
   // The back gesture closes what is on top, one thing at a time: the layer opened last (a definition opened
   // from the vocabulary closes before the vocabulary), then the selection menu, and only with nothing open
@@ -4211,6 +4224,7 @@ export const EpubReader: React.FC<Props> = ({
     { id: 'toc', open: isTocOpen, close: () => setIsTocOpen(false) },
     { id: 'settings', open: isSettingsOpen, close: () => setIsSettingsOpen(false) },
     { id: 'bubbleMode', open: isBubbleMode, close: cancelBubbleMode },
+    { id: 'dictionarySearch', open: isDictionarySearchOpen, close: () => setIsDictionarySearchOpen(false) },
     { id: 'bubble', open: bubbleRead !== null, close: closeBubblePanel },
     {
       id: 'selection',
@@ -4724,6 +4738,10 @@ export const EpubReader: React.FC<Props> = ({
         onToggleToc={() => setIsTocOpen(true)}
         onOpenBookmarks={() => setIsBookmarksOpen(true)}
         onOpenSearch={() => openSearch()}
+        onOpenDictionary={() => {
+          setShowUi(false);
+          setIsDictionarySearchOpen(true);
+        }}
         bookmarkCount={bookmarkItems.length}
         annotationCount={textAnnotations.length}
         onOpenHistory={() => setIsTranslationHistoryOpen(true)}
@@ -4899,6 +4917,22 @@ export const EpubReader: React.FC<Props> = ({
           {isCurrentBookmarked
             ? <BookmarkCheck className="h-4 w-4" />
             : <Bookmark className="h-4 w-4" />}
+        </button>
+      )}
+
+      {!showUi && pageHasImage && !isBubbleMode && (
+        <button
+          type="button"
+          onClick={() => setIsDictionarySearchOpen(true)}
+          className="tap-area fixed z-[55] flex h-8 w-8 items-center justify-center rounded-full bg-black/25 text-white/80 backdrop-blur-sm transition-colors hover:bg-black/45 hover:text-white"
+          style={{
+            bottom: 'calc(max(env(safe-area-inset-bottom, 4px), 4px) + 80px)',
+            right: 'max(env(safe-area-inset-right, 4px), 4px)',
+          }}
+          title={t('dictionarySearch.title')}
+          aria-label={t('dictionarySearch.title')}
+        >
+          <BookA className="h-4 w-4" />
         </button>
       )}
 
@@ -5091,6 +5125,12 @@ export const EpubReader: React.FC<Props> = ({
         }}
       />
 
+      <DictionarySearchSheet
+        isOpen={isDictionarySearchOpen}
+        onSearch={lookUpBubbleText}
+        onClose={() => setIsDictionarySearchOpen(false)}
+      />
+
       <BubbleTextPanel
         isOpen={bubbleRead !== null}
         image={bubbleRead?.image ?? null}
@@ -5124,8 +5164,11 @@ export const EpubReader: React.FC<Props> = ({
       <TranslationModal
         isOpen={isTranslateOpen}
         bookContext={translationBookContext}
-        onClose={() => setIsTranslateOpen(false)}
-        selectedText={selectedText}
+        onClose={() => {
+          setIsTranslateOpen(false);
+          setExternalLookup(null);
+        }}
+        selectedText={externalLookup ?? selectedText}
         aiProvider={aiTranslationProvider}
         aiApiKey={aiTranslationProvider ? settings.aiApiKeys[aiTranslationProvider] : undefined}
         openRouterModel={settings.openRouterModel}

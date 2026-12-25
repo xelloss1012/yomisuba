@@ -81,6 +81,9 @@ public class ScreenReaderService extends Service {
     private int screenDensity;
     private ImageView bubble;
     private WindowManager.LayoutParams bubbleParams;
+    // The dictionary's button, under the main one, which it follows.
+    private ImageView searchBubble;
+    private WindowManager.LayoutParams searchParams;
     private SelectionView selection;
     private String hint = "";
     private String cancel = "Cancel";
@@ -242,6 +245,10 @@ public class ScreenReaderService extends Service {
             bubbleParams.x = Math.min(bubbleParams.x, screenWidth - bubbleParams.width);
             bubbleParams.y = Math.min(bubbleParams.y, screenHeight - bubbleParams.height);
             windowManager.updateViewLayout(bubble, bubbleParams);
+            if (searchBubble != null) {
+                placeSearchBubble();
+                windowManager.updateViewLayout(searchBubble, searchParams);
+            }
         }
     }
 
@@ -291,13 +298,60 @@ public class ScreenReaderService extends Service {
         bubbleParams.gravity = Gravity.TOP | Gravity.START;
         bubbleParams.x = screenWidth - size - dp(8);
         bubbleParams.y = screenHeight / 3;
-        view.setOnTouchListener(new BubbleTouch());
+        view.setOnTouchListener(new BubbleTouch(false));
         windowManager.addView(view, bubbleParams);
         bubble = view;
+
+        int searchSize = dp(40);
+        ImageView search = new ImageView(this);
+        search.setImageResource(R.drawable.ic_bubble_search);
+        search.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        disc.setColor(Color.rgb(79, 70, 229));
+        search.setBackground(disc);
+        search.setPadding(dp(8), dp(8), dp(8), dp(8));
+        search.setAlpha(0.9f);
+        search.setElevation(dp(6));
+        searchParams = new WindowManager.LayoutParams(
+            searchSize,
+            searchSize,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        );
+        searchParams.gravity = Gravity.TOP | Gravity.START;
+        placeSearchBubble();
+        search.setOnTouchListener(new BubbleTouch(true));
+        windowManager.addView(search, searchParams);
+        searchBubble = search;
     }
 
-    /** Dragged, the button moves; tapped, it takes the screen; long-pressed, it goes away. */
+    /** The dictionary's button, centred under the main one. */
+    private void placeSearchBubble() {
+        if (searchParams == null || bubbleParams == null) return;
+        searchParams.x = bubbleParams.x + (bubbleParams.width - searchParams.width) / 2;
+        int below = bubbleParams.y + bubbleParams.height + dp(8);
+        searchParams.y = below + searchParams.height <= screenHeight ? below : bubbleParams.y - searchParams.height - dp(8);
+    }
+
+    private void setBubblesVisible(boolean visible) {
+        int visibility = visible ? View.VISIBLE : View.INVISIBLE;
+        if (bubble != null) bubble.setVisibility(visibility);
+        if (searchBubble != null) searchBubble.setVisibility(visibility);
+    }
+
+    /**
+     * Dragged, the buttons move together; tapped, the main one takes the screen to read a part of it and
+     * the dictionary's one opens the dictionary over it; long-pressed, they go away.
+     */
     private class BubbleTouch implements View.OnTouchListener {
+        private final boolean dictionary;
+
+        BubbleTouch(boolean dictionary) {
+            this.dictionary = dictionary;
+        }
+
         private float downX;
         private float downY;
         private int startX;
@@ -332,11 +386,18 @@ public class ScreenReaderService extends Service {
                         bubbleParams.x = Math.max(0, Math.min(screenWidth - bubbleParams.width, startX + Math.round(dx)));
                         bubbleParams.y = Math.max(0, Math.min(screenHeight - bubbleParams.height, startY + Math.round(dy)));
                         windowManager.updateViewLayout(bubble, bubbleParams);
+                        if (searchBubble != null) {
+                            placeSearchBubble();
+                            windowManager.updateViewLayout(searchBubble, searchParams);
+                        }
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
                     handler.removeCallbacks(longPress);
-                    if (!dragging && !longPressed) takeScreen();
+                    if (!dragging && !longPressed) {
+                        if (dictionary) openDictionary();
+                        else takeScreen();
+                    }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     handler.removeCallbacks(longPress);
@@ -347,17 +408,34 @@ public class ScreenReaderService extends Service {
         }
     }
 
-    /** Hides the button (it must not be in the picture), takes the screen, and lets the person draw round a part. */
+    /** Hides the buttons (they must not be in the picture), takes the screen, and lets the person draw round a part. */
     private void takeScreen() {
         if (selection != null || bubble == null) return;
-        bubble.setVisibility(View.INVISIBLE);
+        setBubblesVisible(false);
         handler.postDelayed(() -> {
             Bitmap screen = screenBitmap();
             if (screen == null) {
-                if (bubble != null) bubble.setVisibility(View.VISIBLE);
+                setBubblesVisible(true);
                 return;
             }
             showSelection(screen);
+        }, 250);
+    }
+
+    /** Takes the screen, without the buttons, and opens Yomisuba's dictionary over it to look up a word. */
+    private void openDictionary() {
+        if (selection != null || bubble == null) return;
+        setBubblesVisible(false);
+        handler.postDelayed(() -> {
+            Bitmap screen = screenBitmap();
+            setBubblesVisible(true);
+            if (screen == null) return;
+            new Thread(() -> {
+                JSObject capture = new JSObject();
+                capture.put("screen", jpeg(screen, 80));
+                screen.recycle();
+                handler.post(() -> ScreenReaderPlugin.deliver(ScreenReaderService.this, capture));
+            }).start();
         }, 250);
     }
 
@@ -388,7 +466,7 @@ public class ScreenReaderService extends Service {
             }
             selection = null;
         }
-        if (bubble != null) bubble.setVisibility(View.VISIBLE);
+        setBubblesVisible(true);
     }
 
     /** The part drawn round (in screen pixels), cut from the screen and handed to Yomisuba. */
@@ -555,6 +633,14 @@ public class ScreenReaderService extends Service {
                     // Already gone.
                 }
                 bubble = null;
+            }
+            if (searchBubble != null) {
+                try {
+                    windowManager.removeView(searchBubble);
+                } catch (Exception ignored) {
+                    // Already gone.
+                }
+                searchBubble = null;
             }
         }
         if (virtualDisplay != null) virtualDisplay.release();
