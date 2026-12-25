@@ -187,6 +187,14 @@ try {
   assert.deepEqual(await pageWords('忘れっぽい人'), ['忘れっぽい:忘れっぽい', '人:人'], 'a suffix still joins a verb');
   assert.ok((await getDictionarySearchTerms('ぽりぽり', 'es')).entries[0]?.kana.includes('ぽりぽり'), 'and the dictionary finds it');
 
+  // この before a word kuromoji does not know stays この (not こ + のろく), and kana pieces of a word the
+  // dictionary lists (ろくでもない as ろ + く + で + も + ない) are that word.
+  assert.deepEqual((await pageWords('このろくでもない世界から')).slice(0, 3), ['この:この', 'ろくでもない:ろくでもない', '世界:世界']);
+  assert.deepEqual((await pageWords('そのろくでもない話')).slice(0, 2), ['その:その', 'ろくでもない:ろくでもない']);
+  assert.deepEqual(await pageWords('ここのろうそく'), ['ここ:ここ', 'の:の', 'ろうそく:ろうそく'], 'ここ + の stays as it is');
+  assert.deepEqual(await pageWords('このお菓子'), ['この:この', 'お菓子:お菓子']);
+  assert.ok((await getDictionarySearchTerms('ろくでもない', 'es')).entries[0]?.kanji.includes('碌でもない'));
+
   // An adjective or a verb written in katakana for effect is one word, read in hiragana; a katakana noun stays one.
   assert.deepEqual(await pageWords('ヤバいんですけど'), ['ヤバい:やばい', 'ん:ん', 'です:です', 'けど:けど']);
   assert.deepEqual(await pageWords('スカしたエリート顔'), ['スカした:すかす', 'エリート顔:エリート顔']);

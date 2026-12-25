@@ -85,6 +85,31 @@ const repeatAt = (tokens: MergedToken[], index: number): { form: string; count: 
   return null;
 };
 
+/**
+ * Words kuromoji does not know, cut into kana that mean nothing (ろくでもない as ろ + く + で + も + ない):
+ * the runs of kana words that hold such a stray kana (one kana read as a noun), from a word on, longest
+ * first, for the dictionary to say which is a word.
+ */
+const STRAY_KANA = /^[\u3041-\u3096\u30a1-\u30fa]$/;
+
+const strayRunsAt = (tokens: MergedToken[], index: number): Array<{ form: string; count: number }> => {
+  const runs: Array<{ form: string; count: number }> = [];
+  let text = '';
+  let stray = false;
+  for (let at = index; at < tokens.length && at < index + 6; at += 1) {
+    if (at > index && tokens[at].start !== tokens[at - 1].end) break;
+    const surface = tokens[at].token.surface_form;
+    if (!KANA_RUN.test(surface)) break;
+    text += surface;
+    // A kana read as a common noun (ろ) is a stray piece; ん (の) and other dependent nouns are words.
+    stray ||= STRAY_KANA.test(surface) &&
+      tokens[at].token.pos === '名詞' &&
+      ['一般', '特殊'].includes(tokens[at].token.pos_detail_1 ?? '');
+    if (at > index && stray && text.length >= 3) runs.push({ form: text, count: at - index + 1 });
+  }
+  return runs.reverse();
+};
+
 /** Whether a repeated word needs joining or mending: cut into several words, or one read as something else. */
 const repeatToMend = (tokens: MergedToken[], index: number) => {
   const repeat = repeatAt(tokens, index);
@@ -94,8 +119,12 @@ const repeatToMend = (tokens: MergedToken[], index: number) => {
 
 /** The set phrases the words could make, to ask the dictionary which of them it lists. */
 export const expressionCandidates = (tokens: MergedToken[]): string[] =>
-  tokens.flatMap((_, index) => [expressionAt(tokens, index), adverbAt(tokens, index), repeatToMend(tokens, index)?.form]
-    .filter((form): form is string => Boolean(form)));
+  tokens.flatMap((_, index) => [
+    expressionAt(tokens, index),
+    adverbAt(tokens, index),
+    repeatToMend(tokens, index)?.form,
+    ...strayRunsAt(tokens, index).map((run) => run.form),
+  ].filter((form): form is string => Boolean(form)));
 
 /** Joins into one word each set phrase that the dictionary lists (`known`). */
 export const joinExpressions = (tokens: MergedToken[], known: ReadonlySet<string>): MergedToken[] => {
@@ -123,6 +152,26 @@ export const joinExpressions = (tokens: MergedToken[], known: ReadonlySet<string
         },
       });
       index += repeat.count - 1;
+      continue;
+    }
+    // ろくでもない: kana pieces that are one word the dictionary lists, the longest.
+    const stray = strayRunsAt(tokens, index).find((run) => known.has(run.form));
+    if (stray) {
+      const parts = tokens.slice(index, index + stray.count);
+      const last = parts[parts.length - 1];
+      joined.push({
+        start: parts[0].start,
+        end: last.end,
+        token: {
+          ...last.token,
+          surface_form: stray.form,
+          reading: parts.every((part) => part.token.reading)
+            ? parts.map((part) => part.token.reading).join('')
+            : last.token.reading,
+          basic_form: stray.form,
+        },
+      });
+      index += stray.count - 1;
       continue;
     }
     const form = expressionAt(tokens, index);

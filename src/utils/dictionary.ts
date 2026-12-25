@@ -431,9 +431,54 @@ const readKatakanaWords = async (
  * The tokens of a text as kuromoji reads it best, standing as the book wrote it: 摑む and 啞然 in their
  * everyday kanji, which kuromoji knows, and ヤバい in hiragana.
  */
+const DEMONSTRATIVE_STEMS = new Set(['こ', 'そ', 'あ', 'ど']);
+
+/**
+ * この, その, あの, どの cut in two: before a word kuromoji does not know, it may read このろくでもない as
+ * こ + のろく (のろい, "slow"). Where こ, そ, あ or ど stands alone before a word that starts with の (not
+ * the particle), the text is read again cut after the の, kept when that reads この as the demonstrative.
+ */
+const readDemonstratives = async (
+  tokenizer: TokenizerClient,
+  text: string,
+  tokens: JapaneseMorphologicalToken[],
+  // Where the text given starts in the whole text (for the positions of a part read again).
+  base = 0,
+): Promise<JapaneseMorphologicalToken[]> => {
+  // Where each token starts: kuromoji's tokens cover the text one after another.
+  let offset = 0;
+  const placed = tokens.map((token) => {
+    const at = token.word_position ? token.word_position - 1 - base : offset;
+    offset = at + token.surface_form.length;
+    return { token, at };
+  });
+  const index = placed.findIndex(({ token, at }, position) => {
+    const next = placed[position + 1];
+    return DEMONSTRATIVE_STEMS.has(token.surface_form) &&
+      token.pos === '名詞' &&
+      next !== undefined &&
+      next.at === at + 1 &&
+      next.token.surface_form.length > 1 &&
+      next.token.surface_form.startsWith('の') &&
+      next.token.pos !== '助詞';
+  });
+  if (index < 0) return tokens;
+  const cut = placed[index].at + 2; // just after the の
+  const left = await tokenizer.tokenize(text.slice(0, cut));
+  const last = left[left.length - 1];
+  if (!last || last.pos !== '連体詞' || last.surface_form !== placed[index].token.surface_form + 'の') return tokens;
+  const shift = (list: JapaneseMorphologicalToken[], by: number) =>
+    list.map((token) => (token.word_position ? { ...token, word_position: token.word_position + by } : token));
+  const rest = text.slice(cut);
+  const right = await tokenizer.tokenize(rest);
+  // Another one further on.
+  return [...shift(left, base), ...shift(await readDemonstratives(tokenizer, rest, right), base + cut)];
+};
+
 const tokenizeReadable = async (tokenizer: TokenizerClient, text: string): Promise<JapaneseMorphologicalToken[]> => {
   const everyday = toEverydayKanji(text);
-  const read = await readKatakanaWords(tokenizer, everyday, await tokenizer.tokenize(everyday));
+  const katakana = await readKatakanaWords(tokenizer, everyday, await tokenizer.tokenize(everyday));
+  const read = { text: katakana.text, tokens: await readDemonstratives(tokenizer, katakana.text, katakana.tokens) };
   if (read.text === text) return read.tokens;
   let offset = 0;
   return read.tokens.map((token) => {
