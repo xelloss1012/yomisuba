@@ -150,6 +150,7 @@ public class ScreenReaderService extends Service {
         );
         showBubble();
         running = true;
+        ScreenReaderTileService.refresh(this);
         return START_NOT_STICKY;
     }
 
@@ -616,6 +617,7 @@ public class ScreenReaderService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        ScreenReaderTileService.refresh(this);
         handler.removeCallbacksAndMessages(null);
         if (windowManager != null) {
             if (selection != null) {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, ScanText } from 'lucide-react';
 import { useT } from '../i18n/LanguageContext';
 import {
+  rememberScreenReaderLabels,
   requestOverlayPermission,
   screenReaderAvailable,
   screenReaderStatus,
@@ -20,6 +21,14 @@ export const ScreenReaderCard: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const labels = useCallback(() => ({
+    hint: t('bubble.hint'),
+    cancel: t('bubble.cancel'),
+    notificationTitle: t('screenReader.notificationTitle'),
+    notificationText: t('screenReader.notificationText'),
+    stop: t('screenReader.stop'),
+  }), [t]);
+
   const refresh = useCallback(() => {
     void screenReaderStatus().then(setStatus).catch(() => setStatus(null));
   }, []);
@@ -27,11 +36,13 @@ export const ScreenReaderCard: React.FC = () => {
   useEffect(() => {
     if (!screenReaderAvailable()) return undefined;
     refresh();
+    // For the quick settings tile, which turns the button on without the app.
+    void rememberScreenReaderLabels(labels());
     // Back from Android's settings, where the permission is given.
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [refresh]);
+  }, [labels, refresh]);
 
   if (!screenReaderAvailable() || !status) return null;
 
@@ -41,13 +52,7 @@ export const ScreenReaderCard: React.FC = () => {
     try {
       setStatus(status.running
         ? await stopScreenReader()
-        : await startScreenReader({
-          hint: t('bubble.hint'),
-          cancel: t('bubble.cancel'),
-          notificationTitle: t('screenReader.notificationTitle'),
-          notificationText: t('screenReader.notificationText'),
-          stop: t('screenReader.stop'),
-        }));
+        : await startScreenReader(labels()));
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure);
       setError(/denied/i.test(message) ? t('screenReader.denied') : t('screenReader.error', { message }));

@@ -3,6 +3,7 @@ package io.github.xelloss1012.yomisuba;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -23,6 +24,35 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class ScreenReaderPlugin extends Plugin {
     private static ScreenReaderPlugin instance;
     private static JSObject pending;
+    private static final String PREFERENCES = "screen_reader";
+    private static final String[][] LABELS = {
+        { "hint", ScreenReaderService.EXTRA_HINT, "" },
+        { "cancel", ScreenReaderService.EXTRA_CANCEL, "Cancel" },
+        { "notificationTitle", ScreenReaderService.EXTRA_TITLE, "Yomisuba" },
+        { "notificationText", ScreenReaderService.EXTRA_TEXT, "" },
+        { "stop", ScreenReaderService.EXTRA_STOP, "Stop" },
+    };
+
+    /** Keeps the texts the button shows, in the app's language, for when it is turned on from the quick settings. */
+    private static void saveLabels(Context context, PluginCall call) {
+        SharedPreferences.Editor editor = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit();
+        for (String[] label : LABELS) {
+            String value = call.getString(label[0]);
+            if (value != null && !value.isEmpty()) editor.putString(label[0], value);
+        }
+        editor.apply();
+    }
+
+    /** What starts the service: the screen recording Android allowed, and the texts last kept. */
+    static Intent serviceIntent(Context context, int resultCode, Intent data, PluginCall call) {
+        if (call != null) saveLabels(context, call);
+        SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+        Intent service = new Intent(context, ScreenReaderService.class);
+        service.putExtra(ScreenReaderService.EXTRA_RESULT_CODE, resultCode);
+        service.putExtra(ScreenReaderService.EXTRA_RESULT_DATA, data);
+        for (String[] label : LABELS) service.putExtra(label[1], preferences.getString(label[0], label[2]));
+        return service;
+    }
 
     @Override
     public void load() {
@@ -86,14 +116,7 @@ public class ScreenReaderPlugin extends Plugin {
             call.reject("denied");
             return;
         }
-        Intent service = new Intent(getContext(), ScreenReaderService.class);
-        service.putExtra(ScreenReaderService.EXTRA_RESULT_CODE, result.getResultCode());
-        service.putExtra(ScreenReaderService.EXTRA_RESULT_DATA, result.getData());
-        service.putExtra(ScreenReaderService.EXTRA_HINT, call.getString("hint", ""));
-        service.putExtra(ScreenReaderService.EXTRA_CANCEL, call.getString("cancel", "Cancel"));
-        service.putExtra(ScreenReaderService.EXTRA_TITLE, call.getString("notificationTitle", "Yomisuba"));
-        service.putExtra(ScreenReaderService.EXTRA_TEXT, call.getString("notificationText", ""));
-        service.putExtra(ScreenReaderService.EXTRA_STOP, call.getString("stop", "Stop"));
+        Intent service = serviceIntent(getContext(), result.getResultCode(), result.getData(), call);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getContext().startForegroundService(service);
         } else {
@@ -102,6 +125,13 @@ public class ScreenReaderPlugin extends Plugin {
         JSObject status = currentStatus();
         status.put("running", true);
         call.resolve(status);
+    }
+
+    /** The texts in the app's language, kept for when the button is turned on from the quick settings. */
+    @PluginMethod
+    public void setLabels(PluginCall call) {
+        saveLabels(getContext(), call);
+        call.resolve();
     }
 
     @PluginMethod

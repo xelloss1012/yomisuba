@@ -27,6 +27,7 @@ interface ScreenReaderPlugin {
   requestOverlayPermission(): Promise<void>;
   start(labels: ScreenReaderLabels): Promise<ScreenReaderStatus>;
   stop(): Promise<ScreenReaderStatus>;
+  setLabels(labels: ScreenReaderLabels): Promise<void>;
   getPending(): Promise<NativeCapture>;
   /** Back to the app the screen was taken from. */
   finish(): Promise<void>;
@@ -53,6 +54,9 @@ export interface ScreenReaderLabels {
 
 export const startScreenReader = (labels: ScreenReaderLabels): Promise<ScreenReaderStatus> => ScreenReader.start(labels);
 export const stopScreenReader = (): Promise<ScreenReaderStatus> => ScreenReader.stop();
+/** Leaves the texts in the app's language for the button turned on from Android's quick settings. */
+export const rememberScreenReaderLabels = (labels: ScreenReaderLabels): Promise<void> =>
+  ScreenReader.setLabels(labels).catch(() => undefined);
 export const returnToCapturedApp = (): Promise<void> => ScreenReader.finish().catch(() => undefined);
 
 /**
