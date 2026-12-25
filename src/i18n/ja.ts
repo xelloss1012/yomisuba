@@ -420,6 +420,8 @@ export const ja: Record<string, string> = {
   'translate.dictionary': '辞書',
   'translate.aiTranslation': 'AI翻訳',
   'translate.aiExplanation': 'AI解説',
+  'translate.followUpPlaceholder': 'この解説について質問する…',
+  'translate.followUpSend': '質問する',
   'translate.noEntries': '辞書に項目が見つかりません。',
   'translate.noTranslation': '翻訳がありません。',
   'translate.explainBtn': 'AIで解説',

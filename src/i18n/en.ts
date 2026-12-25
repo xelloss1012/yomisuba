@@ -420,6 +420,8 @@ export const en: Record<string, string> = {
   'translate.dictionary': 'Dictionary',
   'translate.aiTranslation': 'AI Translation',
   'translate.aiExplanation': 'AI Explanation',
+  'translate.followUpPlaceholder': 'Ask something about this explanation…',
+  'translate.followUpSend': 'Ask',
   'translate.noEntries': 'No dictionary entries found.',
   'translate.noTranslation': 'No translation available.',
   'translate.explainBtn': 'Explain with AI',

@@ -95,13 +95,45 @@ const languageNames: Record<TranslationLanguage, string> = {
   vi: 'Vietnamese',
 };
 
-function translationPrompt(text: string, targetLanguage: TranslationLanguage): string {
+/**
+ * Where a text comes from: the book (its title and author, which may tell the AI the work, its characters
+ * and its tone) and the sentence it is in (which tells what a word alone means there).
+ */
+export interface BookContext {
+  title?: string;
+  creator?: string;
+  sentence?: string;
+}
+
+/** The lines that tell the AI where the text comes from, to use only when they help. */
+function contextLines(text: string, context: BookContext | undefined, language: 'es' | 'ja' | 'en'): string[] {
+  if (!context) return [];
+  const title = context.title?.trim();
+  const creator = context.creator?.trim();
+  const sentence = context.sentence?.trim();
+  const lines: string[] = [];
+  if (language === 'es') {
+    if (title) lines.push(`Contexto: el texto es del libro «${title}»${creator ? ` (${creator})` : ''}. Tenlo en cuenta solo si ayuda (personajes, nombres, tono); si no conoces la obra, no inventes nada sobre ella.`);
+    if (sentence && sentence !== text.trim()) lines.push(`Frase del libro en la que aparece: ${sentence}`);
+  } else if (language === 'ja') {
+    if (title) lines.push(`参考：この文は『${title}』${creator ? `（${creator}）` : ''}の一節です。登場人物・名前・文体の理解に役立つときだけ考慮し、作品を知らない場合は推測で情報を作らないでください。`);
+    if (sentence && sentence !== text.trim()) lines.push(`この語句が出てくる文：${sentence}`);
+  } else {
+    if (title) lines.push(`Context: the text is from the book "${title}"${creator ? ` (${creator})` : ''}. Use this only when it helps (characters, names, tone); if you do not know the work, do not invent anything about it.`);
+    if (sentence && sentence !== text.trim()) lines.push(`The sentence of the book it appears in: ${sentence}`);
+  }
+  return lines.length ? [...lines, ''] : [];
+}
+
+function translationPrompt(text: string, targetLanguage: TranslationLanguage, context?: BookContext): string {
   const target = languageNames[targetLanguage] || 'English';
   if (targetLanguage === 'es') {
     return [
       'Traduce del japonés al español el texto siguiente.',
       'Devuelve únicamente la traducción, sin explicaciones, notas ni markdown.',
       '',
+      ...contextLines(text, context, 'es'),
+      'Texto:',
       text,
     ].join('\n');
   }
@@ -109,11 +141,13 @@ function translationPrompt(text: string, targetLanguage: TranslationLanguage): s
     `Translate the following Japanese text to ${target}.`,
     'Return only the translation, without explanations, notes, or markdown.',
     '',
+    ...contextLines(text, context, 'en'),
+    'Text:',
     text,
   ].join('\n');
 }
 
-function explanationPrompt(text: string, targetLanguage: UiLanguage): string {
+function explanationPrompt(text: string, targetLanguage: UiLanguage, context?: BookContext): string {
   // With a Japanese interface there is nothing to translate into: the text is
   // paraphrased and explained in plain Japanese, as a monolingual dictionary would.
   if (targetLanguage === 'ja') {
@@ -124,6 +158,7 @@ function explanationPrompt(text: string, targetLanguage: UiLanguage): string {
       '難しい漢字を使うときは、読みをひらがなで（ ）に入れてください。ローマ字は使わないでください。',
       '「言い換え」と「解説」の見出しを付け、短い箇条書きでまとめてください。あいまいな点について情報を作り上げないでください。',
       '',
+      ...contextLines(text, context, 'ja'),
       '日本語の文:',
       text,
     ].join('\n');
@@ -138,6 +173,7 @@ function explanationPrompt(text: string, targetLanguage: UiLanguage): string {
       'Cuando indiques la lectura o pronunciación de una palabra japonesa, escríbela en hiragana o katakana, según corresponda.',
       'Estructura la respuesta con los apartados «Traducción» y «Explicación», además de viñetas breves. No inventes información si algo es ambiguo.',
       '',
+      ...contextLines(text, context, 'es'),
       'Texto japonés:',
       text,
     ].join('\n');
@@ -150,6 +186,7 @@ function explanationPrompt(text: string, targetLanguage: UiLanguage): string {
     'When indicating the reading or pronunciation of a Japanese word, write it in hiragana or katakana as appropriate.',
     'Structure the response with "Translation" and "Explanation" headings, plus brief bullet points. Do not invent information if something is ambiguous.',
     '',
+    ...contextLines(text, context, 'en'),
     'Japanese text:',
     text,
   ].join('\n');
@@ -230,6 +267,12 @@ export interface AiImage {
 /** The providers whose models read pictures. DeepSeek's chat model does not. */
 export const AI_VISION_PROVIDERS: AiProvider[] = ['gemini', 'openai', 'openrouter'];
 
+/** A turn of a conversation with the AI, before the message being sent. */
+interface AiTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 async function generateWithAi(
   provider: AiProvider,
   apiKey: string,
@@ -238,15 +281,20 @@ async function generateWithAi(
   maxOutputTokens: number,
   openRouterModel = DEFAULT_OPENROUTER_MODEL,
   image?: AiImage,
+  earlier: AiTurn[] = [],
 ): Promise<string> {
   let response: Response | undefined;
   const geminiBody = JSON.stringify({
-    contents: [{
-      parts: [
-        { text: prompt },
-        ...(image ? [{ inline_data: { mime_type: image.mimeType, data: image.base64 } }] : []),
-      ],
-    }],
+    contents: [
+      ...earlier.map((turn) => ({ role: turn.role === 'assistant' ? 'model' : 'user', parts: [{ text: turn.text }] })),
+      {
+        role: 'user',
+        parts: [
+          { text: prompt },
+          ...(image ? [{ inline_data: { mime_type: image.mimeType, data: image.base64 } }] : []),
+        ],
+      },
+    ],
     generationConfig: { temperature: 0.2, maxOutputTokens },
   });
 
@@ -329,6 +377,7 @@ async function generateWithAi(
               : 'gpt-4o-mini',
           messages: [
             { role: 'system', content: systemMessage },
+            ...earlier.map((turn) => ({ role: turn.role, content: turn.text })),
             {
               role: 'user',
               content: image
@@ -358,6 +407,7 @@ export async function translateWithAi(
   text: string,
   openRouterModel: string | undefined,
   targetLanguage: TranslationLanguage,
+  context?: BookContext,
 ): Promise<string> {
   const target = languageNames[targetLanguage] || 'English';
   const systemMessage = targetLanguage === 'es'
@@ -366,7 +416,7 @@ export async function translateWithAi(
   return generateWithAi(
     provider,
     apiKey,
-    translationPrompt(text, targetLanguage),
+    translationPrompt(text, targetLanguage, context),
     systemMessage,
     1024,
     openRouterModel,
@@ -405,24 +455,64 @@ export async function readImageTextWithAi(
   return result.trim() === NO_TEXT_ANSWER ? '' : result.trim();
 }
 
+const explanationSystemMessage = (targetLanguage: UiLanguage) => (targetLanguage === 'ja'
+  ? 'あなたは、やさしい日本語で正確にわかりやすく説明する日本語の先生です。'
+  : targetLanguage === 'es'
+    ? 'Eres un profesor experto de japonés que explica en español de forma clara y precisa.'
+    : `You are an expert Japanese teacher who explains clearly and accurately in ${languageNames[targetLanguage as TranslationLanguage] || 'English'}.`);
+
 export async function explainWithAi(
   provider: AiProvider,
   apiKey: string,
   text: string,
   openRouterModel: string | undefined,
   targetLanguage: UiLanguage,
+  context?: BookContext,
 ): Promise<string> {
-  const systemMessage = targetLanguage === 'ja'
-    ? 'あなたは、やさしい日本語で正確にわかりやすく説明する日本語の先生です。'
-    : targetLanguage === 'es'
-      ? 'Eres un profesor experto de japonés que explica en español de forma clara y precisa.'
-      : `You are an expert Japanese teacher who explains clearly and accurately in ${languageNames[targetLanguage] || 'English'}.`;
   return generateWithAi(
     provider,
     apiKey,
-    explanationPrompt(text, targetLanguage),
-    systemMessage,
+    explanationPrompt(text, targetLanguage, context),
+    explanationSystemMessage(targetLanguage),
     2048,
     openRouterModel,
+  );
+}
+
+/** A question asked after an explanation, and its answer. */
+export interface FollowUp {
+  question: string;
+  answer: string;
+}
+
+/**
+ * A question about an explanation, asked with the conversation so far: the text, its explanation and the
+ * questions answered before, so that the AI knows what it is asked about.
+ */
+export async function askAboutExplanationWithAi(
+  provider: AiProvider,
+  apiKey: string,
+  text: string,
+  openRouterModel: string | undefined,
+  targetLanguage: UiLanguage,
+  context: BookContext | undefined,
+  explanation: string,
+  earlier: FollowUp[],
+  question: string,
+): Promise<string> {
+  const conversation: AiTurn[] = [
+    { role: 'user', text: explanationPrompt(text, targetLanguage, context) },
+    { role: 'assistant', text: explanation },
+    ...earlier.flatMap((turn): AiTurn[] => [{ role: 'user', text: turn.question }, { role: 'assistant', text: turn.answer }]),
+  ];
+  return generateWithAi(
+    provider,
+    apiKey,
+    question,
+    explanationSystemMessage(targetLanguage),
+    1536,
+    openRouterModel,
+    undefined,
+    conversation,
   );
 }

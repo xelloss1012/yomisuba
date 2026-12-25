@@ -420,6 +420,8 @@ export const vi: Record<string, string> = {
   'translate.dictionary': 'Từ điển',
   'translate.aiTranslation': 'Bản dịch AI',
   'translate.aiExplanation': 'Giải thích AI',
+  'translate.followUpPlaceholder': 'Hỏi thêm về lời giải thích này…',
+  'translate.followUpSend': 'Hỏi',
   'translate.noEntries': 'Không tìm thấy mục từ điển nào.',
   'translate.noTranslation': 'Không có bản dịch.',
   'translate.explainBtn': 'Giải thích bằng AI',

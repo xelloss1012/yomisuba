@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { X, Volume2, Languages, Loader2, Sparkles, Search, Star } from 'lucide-react';
+import { X, Volume2, Languages, Loader2, Sparkles, Search, Star, Send } from 'lucide-react';
 import { AiProvider } from '../types/epub';
 import {
   AI_PROVIDER_LABELS,
+  askAboutExplanationWithAi,
+  BookContext,
   DEFAULT_OPENROUTER_MODEL,
   explainWithAi,
+  FollowUp,
   resolveOpenRouterModel,
   translateWithAi,
 } from '../utils/aiTranslation';
@@ -44,6 +47,8 @@ interface Props {
   onSaveHistory: (kind: TranslationHistoryKind, query: string, response: string, provider?: AiProvider, data?: DictionaryHistoryData, hasFullMatch?: boolean) => void;
   onRecordFrequentQuery: (query: string, searchToken: string | number) => void;
   onToggleFavorite: (candidate: TranslationFavoriteCandidate) => void;
+  /** Where the text comes from (the book, the sentence), for the AI to translate and explain it better. */
+  bookContext?: BookContext;
 }
 
 const hasUsableTranslation = (result: string) => {
@@ -65,6 +70,7 @@ export const TranslationModal: React.FC<Props> = ({
   onSaveHistory,
   onRecordFrequentQuery,
   onToggleFavorite,
+  bookContext,
 }) => {
   const t = useT();
   const language = useLanguage();
@@ -93,6 +99,14 @@ export const TranslationModal: React.FC<Props> = ({
   const [isExplaining, setIsExplaining] = useState(false);
   const [explanationProvider, setExplanationProvider] = useState<AiProvider | ''>('');
   const explanationRequestRef = useRef(0);
+  // Questions asked after the explanation, answered with the conversation so far.
+  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const [followUpDraft, setFollowUpDraft] = useState('');
+  const [isAsking, setIsAsking] = useState(false);
+  const [followUpError, setFollowUpError] = useState('');
+  // The context as it was when the text was chosen (the sentence of a selection that may change).
+  const bookContextRef = useRef(bookContext);
+  bookContextRef.current = bookContext;
   const dictionaryRequestRef = useRef(0);
   const dictionarySearchCountRef = useRef(0);
 
@@ -112,6 +126,10 @@ export const TranslationModal: React.FC<Props> = ({
     setExplanation('');
     setExplanationError('');
     setIsExplaining(false);
+    setFollowUps([]);
+    setFollowUpDraft('');
+    setFollowUpError('');
+    setIsAsking(false);
     setExplanationProvider(
       aiProvider && availableAiProviders.includes(aiProvider)
         ? aiProvider
@@ -129,7 +147,9 @@ export const TranslationModal: React.FC<Props> = ({
           const selection = openRouterModel.trim() || DEFAULT_OPENROUTER_MODEL;
           model = await resolveOpenRouterModel(selection);
         }
-        const cachedTranslation = getCachedTranslation(provider, translationLanguage, selectedText, providerKey, model);
+        // An AI's translation depends on the book it is told about: the same text in another book is another one.
+        const contextKey = aiProvider && bookContextRef.current?.title ? `${model}|${bookContextRef.current.title}` : model;
+        const cachedTranslation = getCachedTranslation(provider, translationLanguage, selectedText, providerKey, contextKey);
         if (cachedTranslation) {
           if (!cancelled) {
             setTranslatedText(cachedTranslation);
@@ -144,14 +164,14 @@ export const TranslationModal: React.FC<Props> = ({
 
         let result: string;
         if (aiProvider && aiApiKey) {
-          result = await translateWithAi(aiProvider, aiApiKey, selectedText, model || openRouterModel, translationLanguage);
+          result = await translateWithAi(aiProvider, aiApiKey, selectedText, model || openRouterModel, translationLanguage, bookContextRef.current);
         } else {
           result = await translateWithGoogle(selectedText, translationLanguage);
         }
         if (cancelled) return;
         setTranslatedText(result);
         setTranslationError(false);
-        saveCachedTranslation(provider, translationLanguage, selectedText, result, providerKey, model);
+        saveCachedTranslation(provider, translationLanguage, selectedText, result, providerKey, contextKey);
         onSaveHistory(resultKind, selectedText, result, aiProvider);
         if (hasUsableTranslation(result)) {
           recordSuccessfulSearch(selectedText, searchId);
@@ -249,8 +269,11 @@ export const TranslationModal: React.FC<Props> = ({
       const model = explanationProvider === 'openrouter'
         ? await resolveOpenRouterModel(openRouterModel.trim() || DEFAULT_OPENROUTER_MODEL)
         : openRouterModel;
-      const result = await explainWithAi(explanationProvider, key, selectedText, model, language);
-      if (explanationRequestRef.current === requestId) setExplanation(result);
+      const result = await explainWithAi(explanationProvider, key, selectedText, model, language, bookContextRef.current);
+      if (explanationRequestRef.current === requestId) {
+        setExplanation(result);
+        setFollowUps([]);
+      }
     } catch (error) {
       if (explanationRequestRef.current === requestId) {
         setExplanationError(error instanceof Error ? error.message : t('translate.errorExplain'));
@@ -273,6 +296,35 @@ export const TranslationModal: React.FC<Props> = ({
     response: translatedText,
   };
   const isTranslationSaved = isTranslationFavorite(favorites, translationFavorite);
+
+  /** A question about the explanation, asked with the conversation so far. */
+  const handleFollowUp = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const question = followUpDraft.trim();
+    const provider = explanationProvider;
+    const key = provider ? aiApiKeys[provider]?.trim() : '';
+    if (!question || !provider || !key || !explanation || isAsking) return;
+    const requestId = explanationRequestRef.current;
+    setIsAsking(true);
+    setFollowUpError('');
+    try {
+      const model = provider === 'openrouter'
+        ? await resolveOpenRouterModel(openRouterModel.trim() || DEFAULT_OPENROUTER_MODEL)
+        : openRouterModel;
+      const answer = await askAboutExplanationWithAi(
+        provider, key, selectedText, model, language, bookContextRef.current, explanation, followUps, question,
+      );
+      if (explanationRequestRef.current !== requestId) return;
+      setFollowUps((current) => [...current, { question, answer }]);
+      setFollowUpDraft('');
+    } catch (error) {
+      if (explanationRequestRef.current === requestId) {
+        setFollowUpError(error instanceof Error ? error.message : t('translate.errorExplain'));
+      }
+    } finally {
+      if (explanationRequestRef.current === requestId) setIsAsking(false);
+    }
+  };
 
   const explanationFavorite: TranslationFavoriteCandidate = {
     query: selectedText,
@@ -405,7 +457,7 @@ export const TranslationModal: React.FC<Props> = ({
                 </p>
               )}
               {explanation && (
-                <div className="mt-3 max-h-[32vh] overflow-y-auto rounded-lg bg-white/75 p-3 text-sm leading-relaxed text-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200">
+                <div className={`mt-3 ${followUps.length ? 'max-h-[55vh]' : 'max-h-[32vh]'} overflow-y-auto rounded-lg bg-white/75 p-3 text-sm leading-relaxed text-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200`}>
                   <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
                     {t('translate.aiExplanation')} · {AI_PROVIDER_LABELS[explanationProvider as AiProvider]}
                   </div>
@@ -424,6 +476,42 @@ export const TranslationModal: React.FC<Props> = ({
                   >
                     <Star className={`h-4 w-4 ${isExplanationSaved ? 'fill-current' : ''}`} />
                   </button>
+                  {followUps.map((turn, index) => (
+                    <div key={index} className="mt-3 border-t border-indigo-100 pt-3 dark:border-indigo-900/50">
+                      <p className="mb-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">{turn.question}</p>
+                      <div className="break-words select-text">
+                        <MarkdownContent content={turn.answer} />
+                      </div>
+                    </div>
+                  ))}
+                  <form onSubmit={(event) => void handleFollowUp(event)} className="mt-3 flex items-end gap-2">
+                    <textarea
+                      value={followUpDraft}
+                      onChange={(event) => setFollowUpDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.shiftKey) {
+                          event.preventDefault();
+                          event.currentTarget.form?.requestSubmit();
+                        }
+                      }}
+                      rows={1}
+                      placeholder={t('translate.followUpPlaceholder')}
+                      disabled={isAsking}
+                      className="min-h-9 min-w-0 flex-1 resize-none rounded-lg border border-indigo-200 bg-white px-2.5 py-2 text-xs text-zinc-800 outline-none focus:border-indigo-500 disabled:opacity-60 dark:border-indigo-900/60 dark:bg-zinc-950 dark:text-zinc-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isAsking || !followUpDraft.trim()}
+                      className="tap-area flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50"
+                      aria-label={t('translate.followUpSend')}
+                      title={t('translate.followUpSend')}
+                    >
+                      {isAsking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                    </button>
+                  </form>
+                  {followUpError && (
+                    <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-300">{followUpError}</p>
+                  )}
                 </div>
               )}
             </div>

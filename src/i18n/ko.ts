@@ -420,6 +420,8 @@ export const ko: Record<string, string> = {
   'translate.dictionary': '사전',
   'translate.aiTranslation': 'AI 번역',
   'translate.aiExplanation': 'AI 설명',
+  'translate.followUpPlaceholder': '이 설명에 대해 질문하기…',
+  'translate.followUpSend': '질문',
   'translate.noEntries': '사전 항목을 찾을 수 없습니다.',
   'translate.noTranslation': '사용 가능한 번역이 없습니다.',
   'translate.explainBtn': 'AI로 설명',

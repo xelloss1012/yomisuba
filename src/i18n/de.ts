@@ -420,6 +420,8 @@ export const de: Record<string, string> = {
   'translate.dictionary': 'Wörterbuch',
   'translate.aiTranslation': 'KI-Übersetzung',
   'translate.aiExplanation': 'KI-Erklärung',
+  'translate.followUpPlaceholder': 'Frag etwas zu dieser Erklärung…',
+  'translate.followUpSend': 'Fragen',
   'translate.noEntries': 'Keine Wörterbucheinträge gefunden.',
   'translate.noTranslation': 'Keine Übersetzung verfügbar.',
   'translate.explainBtn': 'Mit KI erklären',

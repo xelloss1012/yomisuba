@@ -7,7 +7,7 @@ import { imageTextReaderOf, readCropText, visionProviderOf } from '../utils/crop
 import type { TextDirection } from '../utils/imageOcr';
 import { recordFrequentQuery, readFrequentQueries } from '../utils/frequentQueries';
 import { ScreenCapture, setCaptureViewOpen } from '../utils/screenReader';
-import { captureBookKey, captureTitles, currentCaptureTitle, setCaptureTitle } from '../utils/captureCollections';
+import { captureBookKey, captureTitles, currentCaptureTitle, DEFAULT_CAPTURE_TITLE, setCaptureTitle } from '../utils/captureCollections';
 import {
   DictionaryHistoryData,
   readTranslationHistory,
@@ -220,6 +220,10 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
         onSaveHistory={saveHistory}
         onRecordFrequentQuery={recordQuery}
         onToggleFavorite={toggleFavorite}
+        bookContext={{
+          title: title !== DEFAULT_CAPTURE_TITLE ? title : undefined,
+          sentence: reading.text || undefined,
+        }}
       />
     </div>
   );

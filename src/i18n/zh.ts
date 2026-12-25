@@ -420,6 +420,8 @@ export const zh: Record<string, string> = {
   'translate.dictionary': '词典',
   'translate.aiTranslation': 'AI 翻译',
   'translate.aiExplanation': 'AI 解释',
+  'translate.followUpPlaceholder': '就这段解释提问…',
+  'translate.followUpSend': '提问',
   'translate.noEntries': '未找到词典条目。',
   'translate.noTranslation': '暂无可用翻译。',
   'translate.explainBtn': 'AI 深度解释',

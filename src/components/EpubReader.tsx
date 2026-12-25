@@ -4183,6 +4183,19 @@ export const EpubReader: React.FC<Props> = ({
     setIsTranslateOpen(true);
   }, []);
 
+  // What the AI is told about where the text comes from: the book, and the sentence it is in (the text of
+  // the bubble, for a word of a picture).
+  const translationBookContext = useMemo(() => {
+    if (!isTranslateOpen) return undefined;
+    const bubbleText = bubbleRead?.text?.trim();
+    const sentence = bubbleText && bubbleText.includes(selectedText.trim())
+      ? bubbleText
+      : selectionSentenceFor(selectedText);
+    return { title: epub.metadata.title, creator: epub.metadata.creator, sentence };
+    // The sentence is read once the text is chosen; the bubble's text, as it was then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTranslateOpen, selectedText, epub.metadata.title, epub.metadata.creator]);
+
   // The back gesture closes what is on top, one thing at a time: the layer opened last (a definition opened
   // from the vocabulary closes before the vocabulary), then the selection menu, and only with nothing open
   // does it leave the book. Closing a panel by mistake of the gesture must not send the reader home.
@@ -5110,6 +5123,7 @@ export const EpubReader: React.FC<Props> = ({
 
       <TranslationModal
         isOpen={isTranslateOpen}
+        bookContext={translationBookContext}
         onClose={() => setIsTranslateOpen(false)}
         selectedText={selectedText}
         aiProvider={aiTranslationProvider}
