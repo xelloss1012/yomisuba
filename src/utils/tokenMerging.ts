@@ -61,14 +61,70 @@ const adverbAt = (tokens: MergedToken[], index: number): string | null => {
   return noun.token.surface_form + particle.token.surface_form;
 };
 
+/**
+ * A word made of a repeated part (畳語): ぽりぽり, ケラケラ, どきどき. kuromoji does not know many of these
+ * mimetic words and cuts them into nonsense (ぽりぽり as ぽ + り + ぽ + り, the ぽ of 〜っぽい). The
+ * repeated kana from a word on, ending where a word ends, and how many words it takes.
+ */
+const KANA_RUN = /^[\u3041-\u3096\u30a1-\u30faー]+$/;
+
+const repeatAt = (tokens: MergedToken[], index: number): { form: string; count: number } | null => {
+  for (const unit of [2, 3]) {
+    let text = '';
+    let count = 0;
+    for (let at = index; at < tokens.length && text.length < unit * 2; at += 1) {
+      if (at > index && tokens[at].start !== tokens[at - 1].end) break;
+      text += tokens[at].token.surface_form;
+      count += 1;
+    }
+    const half = text.slice(0, unit);
+    if (text.length === unit * 2 && KANA_RUN.test(text) && half[0] !== 'ー' && text === half + half) {
+      return { form: text, count };
+    }
+  }
+  return null;
+};
+
+/** Whether a repeated word needs joining or mending: cut into several words, or one read as something else. */
+const repeatToMend = (tokens: MergedToken[], index: number) => {
+  const repeat = repeatAt(tokens, index);
+  if (!repeat) return null;
+  return repeat.count > 1 || tokens[index].token.basic_form !== repeat.form ? repeat : null;
+};
+
 /** The set phrases the words could make, to ask the dictionary which of them it lists. */
 export const expressionCandidates = (tokens: MergedToken[]): string[] =>
-  tokens.flatMap((_, index) => [expressionAt(tokens, index), adverbAt(tokens, index)].filter((form): form is string => Boolean(form)));
+  tokens.flatMap((_, index) => [expressionAt(tokens, index), adverbAt(tokens, index), repeatToMend(tokens, index)?.form]
+    .filter((form): form is string => Boolean(form)));
 
 /** Joins into one word each set phrase that the dictionary lists (`known`). */
 export const joinExpressions = (tokens: MergedToken[], known: ReadonlySet<string>): MergedToken[] => {
   const joined: MergedToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
+    // ぽりぽり, ケラケラ: one word, an adverb, when the dictionary lists it.
+    const repeat = repeatToMend(tokens, index);
+    if (repeat && known.has(repeat.form)) {
+      const parts = tokens.slice(index, index + repeat.count);
+      joined.push({
+        start: parts[0].start,
+        end: parts[parts.length - 1].end,
+        token: {
+          ...parts[0].token,
+          pos: '副詞',
+          pos_detail_1: '一般',
+          surface_form: repeat.form,
+          reading: parts.every((part) => part.token.reading)
+            ? parts.map((part) => part.token.reading).join('')
+            : parts[0].token.reading,
+          basic_form: repeat.form,
+          joinedSuffix: false,
+          joinedConjugation: false,
+          joinedTeForm: false,
+        },
+      });
+      index += repeat.count - 1;
+      continue;
+    }
     const form = expressionAt(tokens, index);
     if (!form || !known.has(form)) {
       const adverb = adverbAt(tokens, index);
@@ -131,8 +187,13 @@ export const mergeJapaneseTokens = (locatedTokens: LocatedToken[]): MergedToken[
       previous.token.pos_detail_1 === '形容動詞語幹';
     // 不安気, 自慢気: the suffix 気 (げ) is cut off as a noun of its own, unlike 不安げ. A verb suffix
     // (れる, られる, させる) is not one: it conjugates the verb, which keeps its base form.
-    const isSuffix = (token.pos_detail_1 === '接尾' && token.pos !== '動詞') ||
-      isKiSuffix(previous?.token, token);
+    // A suffix belongs to a word (a noun, a verb, an adjective), never to a particle, an auxiliary or a
+    // mark: 頭をぽりぽり is not をぽ (kuromoji reads the ぽ of an unknown ぽりぽり as the suffix of 〜っぽい).
+    const isSuffix = (
+      token.pos_detail_1 === '接尾' &&
+      token.pos !== '動詞' &&
+      !['助詞', '助動詞', '記号'].includes(previous?.token.pos || '')
+    ) || isKiSuffix(previous?.token, token);
     // 読まれる, 摑まれていた, 食べさせる: the passive and causative endings belong to the verb before them.
     const isVerbSuffix = token.pos === '動詞' &&
       token.pos_detail_1 === '接尾' &&

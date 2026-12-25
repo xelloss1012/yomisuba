@@ -180,6 +180,13 @@ try {
   assert.deepEqual(await pageWords('先に行く'), ['先に:先に', '行く:行く']);
   assert.deepEqual(await pageWords('一緒に行こう'), ['一緒に:一緒に', '行こう:行く']);
 
+  // を is never part of the next word (kuromoji reads the ぽ of an unknown ぽりぽり as the suffix of 〜っぽい),
+  // and a word of a repeated part (畳語) that the dictionary lists is one word, an adverb.
+  assert.deepEqual((await pageWords('頭をぽりぽりとかきながら')).slice(0, 4), ['頭:頭', 'を:を', 'ぽりぽり:ぽりぽり', 'と:と']);
+  assert.ok((await pageWords('ケラケラと笑う')).includes('ケラケラ:ケラケラ'));
+  assert.deepEqual(await pageWords('忘れっぽい人'), ['忘れっぽい:忘れっぽい', '人:人'], 'a suffix still joins a verb');
+  assert.ok((await getDictionarySearchTerms('ぽりぽり', 'es')).entries[0]?.kana.includes('ぽりぽり'), 'and the dictionary finds it');
+
   // An adjective or a verb written in katakana for effect is one word, read in hiragana; a katakana noun stays one.
   assert.deepEqual(await pageWords('ヤバいんですけど'), ['ヤバい:やばい', 'ん:ん', 'です:です', 'けど:けど']);
   assert.deepEqual(await pageWords('スカしたエリート顔'), ['スカした:すかす', 'エリート顔:エリート顔']);
