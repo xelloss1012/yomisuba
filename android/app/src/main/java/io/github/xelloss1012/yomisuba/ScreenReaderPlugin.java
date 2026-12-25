@@ -1,6 +1,8 @@
 package io.github.xelloss1012.yomisuba;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
+import android.graphics.Bitmap;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -24,6 +26,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class ScreenReaderPlugin extends Plugin {
     private static ScreenReaderPlugin instance;
     private static JSObject pending;
+    /** The screen a capture was taken from, shown over Yomisuba while it switches to and from it. */
+    static Bitmap cover;
+    static final String EXTRA_COVER = "yomisuba.captureCover";
     private static final String PREFERENCES = "screen_reader";
     private static final String[][] LABELS = {
         { "hint", ScreenReaderService.EXTRA_HINT, "" },
@@ -150,24 +155,52 @@ public class ScreenReaderPlugin extends Plugin {
         call.resolve(result);
     }
 
-    /** Back to the app the screen was taken from: Yomisuba's task goes behind it. */
+    /** Back to the app the screen was taken from, without an animation: Yomisuba's task goes behind it. */
     @PluginMethod
+    @SuppressWarnings("deprecation")
     public void finish(PluginCall call) {
         Activity activity = getActivity();
-        if (activity != null) activity.moveTaskToBack(true);
+        if (activity != null) {
+            activity.moveTaskToBack(true);
+            activity.overridePendingTransition(0, 0);
+        }
         call.resolve();
     }
 
-    /** From the service: a part of the screen to read. Yomisuba comes to the front to read it. */
-    static void deliver(Context context, JSObject capture) {
+    /** The page of a capture shows: the screen that covered the switch to Yomisuba goes. */
+    @PluginMethod
+    public void captureShown(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity instanceof MainActivity) ((MainActivity) activity).hideCaptureCover();
+        call.resolve();
+    }
+
+    /** Whether a capture waits to be read (Yomisuba started for it: the last book is not opened then). */
+    @PluginMethod
+    public void hasPending(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("pending", pending != null);
+        call.resolve(result);
+    }
+
+    /**
+     * From the service: a part of the screen to read. Yomisuba comes to the front to read it, without an
+     * animation and covered by that same screen, so that the other app seems to stay.
+     */
+    static void deliver(Context context, JSObject capture, Bitmap screen) {
         pending = capture;
+        Bitmap previous = cover;
+        cover = screen;
+        if (previous != null && previous != screen) previous.recycle();
         Intent open = new Intent(context, MainActivity.class);
+        open.putExtra(EXTRA_COVER, true);
         open.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                 | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                | Intent.FLAG_ACTIVITY_NO_ANIMATION
         );
-        context.startActivity(open);
+        context.startActivity(open, ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle());
         if (instance != null) instance.notifyListeners("capture", new JSObject(), true);
     }
 }

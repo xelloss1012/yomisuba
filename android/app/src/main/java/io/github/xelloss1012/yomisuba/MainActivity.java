@@ -4,6 +4,10 @@ import ee.forgr.capacitor.social.login.ModifiedMainActivityForSocialLoginPlugin;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.util.DisplayMetrics;
 import android.view.MotionEvent;
 import android.webkit.WebView;
@@ -18,6 +22,38 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
     private long lastWebViewMoveTraceAt;
     private WebView touchTracedWebView;
     private TextClassifier originalTextClassifier;
+    // The other app's screen, over Yomisuba while it switches to the page of a capture.
+    private ImageView captureCover;
+    private final Handler coverHandler = new Handler(Looper.getMainLooper());
+
+    private void showCaptureCover(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(ScreenReaderPlugin.EXTRA_COVER, false)) return;
+        intent.removeExtra(ScreenReaderPlugin.EXTRA_COVER);
+        if (ScreenReaderPlugin.cover == null) return;
+        if (captureCover == null) {
+            captureCover = new ImageView(this);
+            captureCover.setScaleType(ImageView.ScaleType.FIT_XY);
+            ((ViewGroup) getWindow().getDecorView()).addView(
+                captureCover,
+                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            );
+        }
+        captureCover.setImageBitmap(ScreenReaderPlugin.cover);
+        captureCover.bringToFront();
+        // Should the page never say it shows, the cover goes anyway.
+        coverHandler.removeCallbacksAndMessages(null);
+        coverHandler.postDelayed(this::hideCaptureCover, 4000);
+    }
+
+    /** The page of the capture shows: the cover goes. */
+    void hideCaptureCover() {
+        runOnUiThread(() -> {
+            coverHandler.removeCallbacksAndMessages(null);
+            if (captureCover == null) return;
+            ((ViewGroup) getWindow().getDecorView()).removeView(captureCover);
+            captureCover = null;
+        });
+    }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -30,12 +66,14 @@ public class MainActivity extends BridgeActivity implements ModifiedMainActivity
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(ScreenReaderPlugin.class);
         super.onCreate(savedInstanceState);
+        showCaptureCover(getIntent());
         ShareTargetPlugin.deliver(this, getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        showCaptureCover(intent);
         ShareTargetPlugin.deliver(this, intent);
     }
 

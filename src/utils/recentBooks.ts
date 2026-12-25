@@ -220,6 +220,15 @@ export function getLastBookId(): string | null {
   }
 }
 
+/** No book to reopen on starting (reading moved to another app, through the floating button). */
+export function clearLastBookId(): void {
+  try {
+    localStorage.removeItem('yomisuba_last_book_id');
+  } catch {
+    // At worst the last book opens on starting.
+  }
+}
+
 export function setLastBookId(id: string): void {
   try {
     localStorage.setItem('yomisuba_last_book_id', id);

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, ScanText } from 'lucide-react';
 import { useT } from '../i18n/LanguageContext';
+import { clearLastBookId } from '../utils/recentBooks';
 import {
   rememberScreenReaderLabels,
   requestOverlayPermission,
@@ -50,9 +51,14 @@ export const ScreenReaderCard: React.FC = () => {
     setBusy(true);
     setError('');
     try {
-      setStatus(status.running
-        ? await stopScreenReader()
-        : await startScreenReader(labels()));
+      if (status.running) {
+        setStatus(await stopScreenReader());
+      } else {
+        const started = await startScreenReader(labels());
+        setStatus(started);
+        // Reading goes on in another app: the last book is not reopened when Yomisuba starts.
+        if (started.running) clearLastBookId();
+      }
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : String(failure);
       setError(/denied/i.test(message) ? t('screenReader.denied') : t('screenReader.error', { message }));

@@ -6,7 +6,7 @@ import { AI_PROVIDER_LABELS } from '../utils/aiTranslation';
 import { imageTextReaderOf, readCropText, visionProviderOf } from '../utils/cropReading';
 import type { TextDirection } from '../utils/imageOcr';
 import { recordFrequentQuery, readFrequentQueries } from '../utils/frequentQueries';
-import { ScreenCapture, setCaptureViewOpen } from '../utils/screenReader';
+import { captureShown, ScreenCapture, setCaptureViewOpen } from '../utils/screenReader';
 import { captureBookKey, captureTitles, currentCaptureTitle, DEFAULT_CAPTURE_TITLE, setCaptureTitle } from '../utils/captureCollections';
 import {
   DictionaryHistoryData,
@@ -185,7 +185,13 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
   return (
     <div className="fixed inset-0 z-[70] bg-black" data-capture-view>
       {/* The screen it was taken from, so that the reading looks laid over that app. */}
-      <img src={capture.screen} alt="" className="absolute inset-0 h-full w-full object-fill opacity-90" />
+      <img
+        src={capture.screen}
+        alt=""
+        className="absolute inset-0 h-full w-full object-fill opacity-90"
+        // Painted: the copy Android showed while switching to Yomisuba can go.
+        onLoad={() => window.requestAnimationFrame(() => { void captureShown(); })}
+      />
       {/* The dictionary's button: a word typed is looked up over the other app's screen. */}
       <DictionarySearchSheet isOpen={!capture.crop} onSearch={lookUp} onClose={onClose}>
         <SavedInRow savedIn={{ title, titles: captureTitles(), onChange: (next) => setTitle(setCaptureTitle(next)) }} />

@@ -60,10 +60,18 @@ public class ScreenReaderService extends Service {
     private static final String CHANNEL_ID = "screen_reader";
     private static final int NOTIFICATION_ID = 4417;
 
+    private static final String ACTION_DICTIONARY = "dictionary";
+    private static final String ACTION_READ = "read";
     private static volatile boolean running;
+    // The buttons show, but Android stopped the recording (the screen turned off): a new one is asked for.
+    private static volatile boolean paused;
 
     static boolean isRunning() {
         return running;
+    }
+
+    static boolean needsProjection() {
+        return running && paused;
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -87,6 +95,11 @@ public class ScreenReaderService extends Service {
     private SelectionView selection;
     private String hint = "";
     private String cancel = "Cancel";
+    private String notificationTitle = "Yomisuba";
+    private String notificationText = "";
+    private String stopLabel = "Stop";
+    // What a button was pressed for while the recording was stopped.
+    private String pendingAction;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -101,14 +114,38 @@ public class ScreenReaderService extends Service {
         }
         if (projection != null) return START_NOT_STICKY;
 
-        hint = valueOr(intent.getStringExtra(EXTRA_HINT), "");
-        cancel = valueOr(intent.getStringExtra(EXTRA_CANCEL), "Cancel");
-        startInForeground(
-            valueOr(intent.getStringExtra(EXTRA_TITLE), "Yomisuba"),
-            valueOr(intent.getStringExtra(EXTRA_TEXT), ""),
-            valueOr(intent.getStringExtra(EXTRA_STOP), "Stop")
-        );
+        hint = valueOr(intent.getStringExtra(EXTRA_HINT), hint);
+        cancel = valueOr(intent.getStringExtra(EXTRA_CANCEL), cancel);
+        notificationTitle = valueOr(intent.getStringExtra(EXTRA_TITLE), notificationTitle);
+        notificationText = valueOr(intent.getStringExtra(EXTRA_TEXT), notificationText);
+        stopLabel = valueOr(intent.getStringExtra(EXTRA_STOP), stopLabel);
 
+        boolean resuming = bubble != null;
+        if (!startProjection(intent)) {
+            if (!resuming) stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!resuming) {
+            showBubble();
+            running = true;
+            ScreenReaderTileService.refresh(this);
+        }
+        paused = false;
+        // A button pressed while the recording was stopped: what it was pressed for, now.
+        if (pendingAction != null) {
+            String action = pendingAction;
+            pendingAction = null;
+            handler.postDelayed(() -> {
+                if (ACTION_DICTIONARY.equals(action)) openDictionary();
+                else takeScreen();
+            }, 400);
+        }
+        return START_NOT_STICKY;
+    }
+
+    /** The screen recording Android allowed, started (again): Android asks anew for each one. */
+    private boolean startProjection(Intent intent) {
+        startInForeground(notificationTitle, notificationText, stopLabel);
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent data = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             ? intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent.class)
@@ -119,24 +156,24 @@ public class ScreenReaderService extends Service {
         } catch (Exception exception) {
             projection = null;
         }
-        if (projection == null) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        // Android stops the recording itself too (from its "sharing the screen" controls): the button goes.
+        if (projection == null) return false;
+        // Android stops the recording itself (the screen turned off, its "sharing the screen" controls): the
+        // buttons stay, and the next one pressed asks for a new recording.
         projectionCallback = new MediaProjection.Callback() {
             @Override
             public void onStop() {
-                handler.post(ScreenReaderService.this::stopSelf);
+                handler.post(ScreenReaderService.this::pauseProjection);
             }
         };
         projection.registerCallback(projectionCallback, handler);
 
-        windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        if (windowManager == null) windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         readScreenSize();
-        imageThread = new HandlerThread("yomisuba-screen-reader");
-        imageThread.start();
-        imageHandler = new Handler(imageThread.getLooper());
+        if (imageThread == null) {
+            imageThread = new HandlerThread("yomisuba-screen-reader");
+            imageThread.start();
+            imageHandler = new Handler(imageThread.getLooper());
+        }
         imageReader = newImageReader();
         virtualDisplay = projection.createVirtualDisplay(
             "yomisuba-screen-reader",
@@ -148,10 +185,38 @@ public class ScreenReaderService extends Service {
             null,
             handler
         );
-        showBubble();
-        running = true;
-        ScreenReaderTileService.refresh(this);
-        return START_NOT_STICKY;
+        return true;
+    }
+
+    /** The recording stopped by Android: its pieces let go, the buttons kept. */
+    private void releaseProjection() {
+        if (virtualDisplay != null) virtualDisplay.release();
+        virtualDisplay = null;
+        synchronized (imageLock) {
+            if (latestImage != null) latestImage.close();
+            latestImage = null;
+        }
+        if (imageReader != null) imageReader.close();
+        imageReader = null;
+        if (projection != null && projectionCallback != null) projection.unregisterCallback(projectionCallback);
+        projectionCallback = null;
+    }
+
+    private void pauseProjection() {
+        if (projection == null) return;
+        releaseProjection();
+        projection = null;
+        paused = true;
+        // Not recording, so not a screen recording service any more; its notification stays, to stop it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_DETACH);
+    }
+
+    /** Android's question about recording the screen again; then the action pressed is done. */
+    private void askForProjection(String action) {
+        pendingAction = action;
+        Intent ask = new Intent(this, ProjectionRequestActivity.class);
+        ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        startActivity(ask);
     }
 
     private static String valueOr(String value, String fallback) {
@@ -396,7 +461,8 @@ public class ScreenReaderService extends Service {
                 case MotionEvent.ACTION_UP:
                     handler.removeCallbacks(longPress);
                     if (!dragging && !longPressed) {
-                        if (dictionary) openDictionary();
+                        if (projection == null) askForProjection(dictionary ? ACTION_DICTIONARY : ACTION_READ);
+                        else if (dictionary) openDictionary();
                         else takeScreen();
                     }
                     return true;
@@ -434,8 +500,7 @@ public class ScreenReaderService extends Service {
             new Thread(() -> {
                 JSObject capture = new JSObject();
                 capture.put("screen", jpeg(screen, 80));
-                screen.recycle();
-                handler.post(() -> ScreenReaderPlugin.deliver(ScreenReaderService.this, capture));
+                handler.post(() -> ScreenReaderPlugin.deliver(ScreenReaderService.this, capture, screen));
             }).start();
         }, 250);
     }
@@ -487,8 +552,8 @@ public class ScreenReaderService extends Service {
             capture.put("cropWidth", part.getWidth());
             capture.put("cropHeight", part.getHeight());
             part.recycle();
-            screen.recycle();
-            handler.post(() -> ScreenReaderPlugin.deliver(ScreenReaderService.this, capture));
+            // The screen stays, to cover the switch to Yomisuba until its page shows.
+            handler.post(() -> ScreenReaderPlugin.deliver(ScreenReaderService.this, capture, screen));
         }).start();
     }
 
@@ -617,6 +682,7 @@ public class ScreenReaderService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        paused = false;
         ScreenReaderTileService.refresh(this);
         handler.removeCallbacksAndMessages(null);
         if (windowManager != null) {
@@ -645,18 +711,9 @@ public class ScreenReaderService extends Service {
                 searchBubble = null;
             }
         }
-        if (virtualDisplay != null) virtualDisplay.release();
-        virtualDisplay = null;
-        synchronized (imageLock) {
-            if (latestImage != null) latestImage.close();
-            latestImage = null;
-        }
-        if (imageReader != null) imageReader.close();
-        imageReader = null;
-        if (projection != null) {
-            if (projectionCallback != null) projection.unregisterCallback(projectionCallback);
-            projection.stop();
-        }
+        MediaProjection recording = projection;
+        releaseProjection();
+        if (recording != null) recording.stop();
         projection = null;
         if (imageThread != null) imageThread.quitSafely();
         imageThread = null;

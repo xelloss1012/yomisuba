@@ -57,7 +57,7 @@ import { DriveConflict, DriveConflictModal } from './components/DriveConflictMod
 import { DeleteBookChoice, DeleteBookModal, DeleteBookRequest } from './components/DeleteBookModal';
 import { Loader2 } from 'lucide-react';
 import { bookNeedsPull, markAllBooksToPull, markBookPulled } from './utils/driveBooksToPull';
-import { returnToCapturedApp, ScreenCapture, watchScreenCaptures } from './utils/screenReader';
+import { returnToCapturedApp, ScreenCapture, screenCapturePending, watchScreenCaptures } from './utils/screenReader';
 import { ScreenCaptureView } from './components/ScreenCaptureView';
 import { bookDataKeys, bookKeyOf, listStoredBooks } from './utils/studyData';
 import { mergeProgress, readStudyProgress, STUDY_PROGRESS_EVENT, writeStudyProgress } from './utils/studyProgress';
@@ -912,9 +912,12 @@ export const App: React.FC = () => {
   // A part of another app's screen to read (the floating button over other apps).
   const [screenCapture, setScreenCapture] = useState<ScreenCapture | null>(null);
   useEffect(() => watchScreenCaptures(setScreenCapture), []);
+  // Back to the other app first; the page goes a moment later, so that Yomisuba's own screen never shows
+  // in between (the page shows that app's screen, the same that comes back).
   const closeScreenCapture = () => {
-    setScreenCapture(null);
+    const closing = screenCapture;
     void returnToCapturedApp();
+    window.setTimeout(() => setScreenCapture((current) => (current === closing ? null : current)), 700);
   };
 
   useEffect(() => {
@@ -969,6 +972,8 @@ export const App: React.FC = () => {
         // the shared content will open as its own book instead.
         const pendingShared = await checkPendingShared();
         if (pendingShared || isOpeningSharedRef.current || cancelled) return;
+        // Opened for a capture of another app: it is read there, not the last book.
+        if (await screenCapturePending()) return;
 
         if (busyOnHome()) return;
 

@@ -31,6 +31,8 @@ interface ScreenReaderPlugin {
   getPending(): Promise<NativeCapture>;
   /** Back to the app the screen was taken from. */
   finish(): Promise<void>;
+  captureShown(): Promise<void>;
+  hasPending(): Promise<{ pending: boolean }>;
   addListener(event: 'capture', listener: () => void): Promise<{ remove: () => Promise<void> }>;
 }
 
@@ -58,6 +60,17 @@ export const stopScreenReader = (): Promise<ScreenReaderStatus> => ScreenReader.
 export const rememberScreenReaderLabels = (labels: ScreenReaderLabels): Promise<void> =>
   ScreenReader.setLabels(labels).catch(() => undefined);
 export const returnToCapturedApp = (): Promise<void> => ScreenReader.finish().catch(() => undefined);
+/** The page of a capture shows: Android takes away the screen that covered the switch to Yomisuba. */
+export const captureShown = (): Promise<void> => ScreenReader.captureShown().catch(() => undefined);
+/** Whether Yomisuba was opened for a capture, which then is read instead of reopening the last book. */
+export const screenCapturePending = async (): Promise<boolean> => {
+  if (!screenReaderAvailable()) return false;
+  try {
+    return (await ScreenReader.hasPending()).pending;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * A capture to read: the screen it comes from, and the part drawn round as the cut to read. Without a cut,

@@ -18,7 +18,8 @@ public class ProjectionRequestActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         MediaProjectionManager manager = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        if (manager == null || ScreenReaderService.isRunning()) {
+        // Not again when the button already records; again when Android stopped its recording.
+        if (manager == null || (ScreenReaderService.isRunning() && !ScreenReaderService.needsProjection())) {
             finish();
             return;
         }
@@ -37,5 +38,6 @@ public class ProjectionRequestActivity extends Activity {
             }
         }
         finish();
+        overridePendingTransition(0, 0);
     }
 }
