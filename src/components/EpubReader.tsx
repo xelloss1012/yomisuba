@@ -5164,6 +5164,7 @@ export const EpubReader: React.FC<Props> = ({
       <TranslationModal
         isOpen={isTranslateOpen}
         bookContext={translationBookContext}
+        clearBackdrop={externalLookup !== null}
         onClose={() => {
           setIsTranslateOpen(false);
           setExternalLookup(null);

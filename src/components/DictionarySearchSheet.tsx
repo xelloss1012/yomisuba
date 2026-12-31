@@ -27,7 +27,8 @@ export const DictionarySearchSheet: React.FC<Props> = ({ isOpen, onSearch, onClo
 
   return (
     <div
-      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/45 backdrop-blur-sm sm:items-center"
+      // Barely dimmed and not blurred: the picture behind (the word looked up) stays readable.
+      className="fixed inset-0 z-[75] flex items-end justify-center bg-black/10 sm:items-center"
       onClick={onClose}
     >
       <section

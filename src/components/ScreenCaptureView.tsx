@@ -188,7 +188,7 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
       <img
         src={capture.screen}
         alt=""
-        className="absolute inset-0 h-full w-full object-fill opacity-90"
+        className="absolute inset-0 h-full w-full object-fill"
         // Painted: the copy Android showed while switching to Yomisuba can go.
         onLoad={() => window.requestAnimationFrame(() => { void captureShown(); })}
       />
@@ -235,6 +235,7 @@ export const ScreenCaptureView: React.FC<Props> = ({ capture, settings, onClose 
         onSaveHistory={saveHistory}
         onRecordFrequentQuery={recordQuery}
         onToggleFavorite={toggleFavorite}
+        clearBackdrop
         bookContext={{
           title: title !== DEFAULT_CAPTURE_TITLE ? title : undefined,
           sentence: reading.text || undefined,

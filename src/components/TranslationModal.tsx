@@ -49,6 +49,8 @@ interface Props {
   onToggleFavorite: (candidate: TranslationFavoriteCandidate) => void;
   /** Where the text comes from (the book, the sentence), for the AI to translate and explain it better. */
   bookContext?: BookContext;
+  /** Over a picture (a comic, another app's screen): the page behind stays readable, not blurred. */
+  clearBackdrop?: boolean;
 }
 
 const hasUsableTranslation = (result: string) => {
@@ -71,6 +73,7 @@ export const TranslationModal: React.FC<Props> = ({
   onRecordFrequentQuery,
   onToggleFavorite,
   bookContext,
+  clearBackdrop = false,
 }) => {
   const t = useT();
   const language = useLanguage();
@@ -340,11 +343,12 @@ export const TranslationModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center animate-fade-in"
+      className={`fixed inset-0 z-[80] flex items-end justify-center sm:items-center animate-fade-in ${clearBackdrop ? 'bg-black/10' : 'bg-black/50 backdrop-blur-sm'}`}
       onClick={onClose}
     >
       <div
-        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 sm:rounded-2xl"
+        // Over a picture it takes less of the screen, so that the picture stays in sight above it.
+        className={`flex ${clearBackdrop ? 'max-h-[60vh]' : 'max-h-[85vh]'} w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 sm:rounded-2xl`}
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
