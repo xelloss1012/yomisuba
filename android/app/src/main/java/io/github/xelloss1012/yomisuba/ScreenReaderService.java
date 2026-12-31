@@ -289,32 +289,42 @@ public class ScreenReaderService extends Service {
         return reader;
     }
 
-    /** Turned round: the recording takes the screen's new size. */
+    /**
+     * Turned round: the buttons keep within the screen's new size, and the recording, when there is one,
+     * takes it. (Also while Android has stopped the recording: else the size of a turned screen stayed,
+     * and the buttons could not be moved below half of it.)
+     */
     @Override
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        if (virtualDisplay == null || windowManager == null) return;
+        if (windowManager == null) return;
         int width = screenWidth;
         int height = screenHeight;
         readScreenSize();
         if (width == screenWidth && height == screenHeight) return;
-        ImageReader previous = imageReader;
-        imageReader = newImageReader();
-        virtualDisplay.resize(screenWidth, screenHeight, screenDensity);
-        virtualDisplay.setSurface(imageReader.getSurface());
-        synchronized (imageLock) {
-            if (latestImage != null) latestImage.close();
-            latestImage = null;
-        }
-        previous.close();
-        if (bubbleParams != null && bubble != null) {
-            bubbleParams.x = Math.min(bubbleParams.x, screenWidth - bubbleParams.width);
-            bubbleParams.y = Math.min(bubbleParams.y, screenHeight - bubbleParams.height);
-            windowManager.updateViewLayout(bubble, bubbleParams);
-            if (searchBubble != null) {
-                placeSearchBubble();
-                windowManager.updateViewLayout(searchBubble, searchParams);
+        if (virtualDisplay != null) {
+            ImageReader previous = imageReader;
+            imageReader = newImageReader();
+            virtualDisplay.resize(screenWidth, screenHeight, screenDensity);
+            virtualDisplay.setSurface(imageReader.getSurface());
+            synchronized (imageLock) {
+                if (latestImage != null) latestImage.close();
+                latestImage = null;
             }
+            if (previous != null) previous.close();
+        }
+        keepBubblesOnScreen();
+    }
+
+    /** The buttons moved back inside the screen, should it have become smaller. */
+    private void keepBubblesOnScreen() {
+        if (bubbleParams == null || bubble == null) return;
+        bubbleParams.x = Math.max(0, Math.min(bubbleParams.x, screenWidth - bubbleParams.width));
+        bubbleParams.y = Math.max(0, Math.min(bubbleParams.y, screenHeight - bubbleParams.height));
+        windowManager.updateViewLayout(bubble, bubbleParams);
+        if (searchBubble != null) {
+            placeSearchBubble();
+            windowManager.updateViewLayout(searchBubble, searchParams);
         }
     }
 
@@ -433,6 +443,8 @@ public class ScreenReaderService extends Service {
         public boolean onTouch(View view, MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    // The screen as it is now, for the limits of dragging (it may have turned meanwhile).
+                    readScreenSize();
                     downX = event.getRawX();
                     downY = event.getRawY();
                     startX = bubbleParams.x;
